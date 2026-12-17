@@ -10,7 +10,7 @@ import { type DirectoryPlayer, NetworkClient } from './network/NetworkClient';
 import { HudController } from './ui/HudController';
 import { HighwayWorld } from './world/HighwayWorld';
 import { WeatherAndLightingSystem } from './world/WeatherAndLighting';
-import { computeBlendedAtmosphere, setWorldSeed } from './world/biomes';
+import { computeBlendedAtmosphere, findFirstKmForBiome, setWorldSeed } from './world/biomes';
 
 const STORAGE_NAME_KEY = 'lofi_highway_name';
 const STORAGE_VEHICLE_KEY = 'lofi_highway_vehicle';
@@ -117,12 +117,13 @@ function bootstrap(): void {
         hud.refreshTeleportBiomes();
         hud.setNetworkStatus(true, onlineCount, nearbyCount);
       },
-      onWorldState: (online, nearbyPlayers, directory) => {
+      onWorldState: (online, nearbyPlayers, directory, leaderboard) => {
         onlineCount = online;
         nearbyCount = nearbyPlayers.length;
         latestDirectory = directory;
         remoteCars.syncFromServer(nearbyPlayers);
         hud.setDirectory(directory);
+        hud.setLeaderboard(leaderboard);
         hud.setNetworkStatus(true, onlineCount, nearbyCount);
       },
       onChat: (msg) => {
@@ -174,6 +175,10 @@ function bootstrap(): void {
       // Support /tp <km> or /tp <driverName> directly from chat
       if (text.toLowerCase().startsWith('/tp ')) {
         const arg = text.slice(4).trim();
+        if (arg.toLowerCase() === 'beach') {
+          warpToKm(findFirstKmForBiome('beach'), 'Pacific Beach Cliffs');
+          return;
+        }
         const kmNum = Number(arg);
         if (arg !== '' && Number.isFinite(kmNum) && kmNum >= 0) {
           warpToKm(kmNum);
@@ -268,6 +273,12 @@ function bootstrap(): void {
       return;
     }
 
+    if (e.key === 'b' || e.key === 'B') {
+      e.preventDefault();
+      hud.toggleLeaderboard();
+      return;
+    }
+
     if (e.key === 'l' || e.key === 'L') {
       e.preventDefault();
       const on = playerCar.toggleHeadlights();
@@ -290,6 +301,7 @@ function bootstrap(): void {
     if (e.key === 'Escape') {
       if (hud.isGarageOpen()) hud.setGarageOpen(false);
       if (hud.isTeleportOpen()) hud.setTeleportOpen(false);
+      if (hud.isLeaderboardOpen()) hud.setLeaderboardOpen(false);
       return;
     }
 

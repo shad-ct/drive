@@ -15,6 +15,13 @@ export interface DirectoryPlayer {
   vehicleId: string;
 }
 
+export interface LeaderboardEntry {
+  name: string;
+  km: number;
+  vehicleId: string;
+  online: boolean;
+}
+
 export interface ChatBroadcast {
   type: 'chat';
   id: string;
@@ -40,6 +47,7 @@ type ServerMessage =
       onlineCount: number;
       nearbyPlayers: PlayerState[];
       directory: DirectoryPlayer[];
+      leaderboard?: LeaderboardEntry[];
     }
   | ChatBroadcast;
 
@@ -49,7 +57,8 @@ export interface NetworkCallbacks {
   onWorldState: (
     onlineCount: number,
     nearbyPlayers: PlayerState[],
-    directory: DirectoryPlayer[]
+    directory: DirectoryPlayer[],
+    leaderboard: LeaderboardEntry[]
   ) => void;
   onChat: (msg: ChatBroadcast) => void;
 }
@@ -148,7 +157,8 @@ export class NetworkClient {
           this.callbacks.onWorldState(
             msg.onlineCount,
             msg.nearbyPlayers,
-            msg.directory ?? []
+            msg.directory ?? [],
+            msg.leaderboard ?? []
           );
           break;
         case 'chat':

@@ -13,7 +13,11 @@ export type RoadStyle =
   | 'synth_neon'
   | 'scenic_two_lane'
   | 'desert_canyon'
-  | 'race_circuit';
+  | 'race_circuit'
+  | 'flyover'
+  | 'hill_crest'
+  | 'offroad'
+  | 'beach_road';
 
 export type TerrainProfile =
   | 'rolling'
@@ -62,7 +66,7 @@ export const BIOMES: BiomeDefinition[] = [
     id: 'snow',
     name: 'Snowy Mountain Pass',
     subtitle: 'Alpine peaks • Warm cabins',
-    preferredRoads: ['snowy_pass', 'highway', 'scenic_two_lane'],
+    preferredRoads: ['snowy_pass', 'hill_crest', 'flyover'],
     terrainProfile: 'alpine',
     fogColor: 0x89b4e0,
     skyColor: 0x5c8fc4,
@@ -82,7 +86,7 @@ export const BIOMES: BiomeDefinition[] = [
     id: 'forest',
     name: 'Pine Forest',
     subtitle: 'Evergreen ridges • Campfires',
-    preferredRoads: ['scenic_two_lane', 'highway', 'cobblestone'],
+    preferredRoads: ['offroad', 'scenic_two_lane', 'hill_crest'],
     terrainProfile: 'rolling',
     fogColor: 0xa89268,
     skyColor: 0x7a7459,
@@ -122,7 +126,7 @@ export const BIOMES: BiomeDefinition[] = [
     id: 'desert',
     name: 'Red Rock Canyon',
     subtitle: 'Terracotta mesas • Cacti',
-    preferredRoads: ['desert_canyon', 'scenic_two_lane', 'highway'],
+    preferredRoads: ['desert_canyon', 'offroad', 'hill_crest'],
     terrainProfile: 'canyon',
     fogColor: 0xe3a876,
     skyColor: 0xc97b49,
@@ -142,7 +146,7 @@ export const BIOMES: BiomeDefinition[] = [
     id: 'beach',
     name: 'Pacific Beach Cliffs',
     subtitle: 'Ocean surf • Winding cliffside curves',
-    preferredRoads: ['scenic_two_lane', 'coastal_boardwalk', 'highway'],
+    preferredRoads: ['beach_road', 'coastal_boardwalk', 'flyover'],
     terrainProfile: 'beach_cliff',
     fogColor: 0x7dd3fc,
     skyColor: 0x38bdf8,
@@ -163,7 +167,7 @@ export const BIOMES: BiomeDefinition[] = [
     id: 'suburban',
     name: 'Suburban Coast',
     subtitle: 'Pastel sunset • Quiet streets',
-    preferredRoads: ['highway', 'scenic_two_lane', 'coastal_boardwalk'],
+    preferredRoads: ['highway', 'flyover', 'scenic_two_lane'],
     terrainProfile: 'rolling',
     fogColor: 0xd994b8,
     skyColor: 0xa66fa1,
@@ -300,7 +304,7 @@ export function getRoadStyleAtKm(km: number): RoadStyle {
   const { primary } = getBiomeSampleAtKm(safeKm);
   const stretch = Math.floor(safeKm / 0.6);
   const r = mulberry32(hashChunkSeed(stretch, currentWorldSeed ^ 0x99a3))();
-  if (r < 0.76) {
+  if (r < 0.72) {
     const idx = Math.floor(
       mulberry32(hashChunkSeed(stretch, currentWorldSeed ^ 0x23b1))() *
         primary.preferredRoads.length
@@ -316,8 +320,22 @@ export function getRoadStyleAtKm(km: number): RoadStyle {
     'scenic_two_lane',
     'desert_canyon',
     'race_circuit',
+    'flyover',
+    'hill_crest',
+    'offroad',
+    'beach_road',
   ];
   return all[Math.floor(r * all.length) % all.length];
+}
+
+export function findFirstKmForBiome(biomeId: BiomeId): number {
+  for (let block = 0; block < 48; block++) {
+    const idx = getBiomeIndexForBlock(block);
+    if (BIOMES[idx].id === biomeId) {
+      return block * BIOME_SPAN_KM + 0.15;
+    }
+  }
+  return 0;
 }
 
 export interface BlendedBiomeAtmosphere {

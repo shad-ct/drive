@@ -2,12 +2,12 @@ export interface LofiTrack {
   title: string;
   bpm: number;
   chords: number[][];
-  mp3Url?: string;
+  streamUrl?: string;
 }
 
 const PROCEDURAL_TRACKS: LofiTrack[] = [
   {
-    title: '01 • Midnight Rhodes',
+    title: 'Synth 01 • Midnight Rhodes',
     bpm: 74,
     chords: [
       [50, 57, 60, 64, 69],
@@ -17,7 +17,7 @@ const PROCEDURAL_TRACKS: LofiTrack[] = [
     ],
   },
   {
-    title: '02 • Pastel Overpass',
+    title: 'Synth 02 • Pastel Overpass',
     bpm: 68,
     chords: [
       [41, 52, 57, 60, 67],
@@ -27,7 +27,7 @@ const PROCEDURAL_TRACKS: LofiTrack[] = [
     ],
   },
   {
-    title: '03 • Synth Rain Drift',
+    title: 'Synth 03 • Synth Rain Drift',
     bpm: 80,
     chords: [
       [45, 55, 59, 60, 64],
@@ -37,6 +37,14 @@ const PROCEDURAL_TRACKS: LofiTrack[] = [
     ],
   },
 ];
+
+interface RadioBrowserStation {
+  name?: string;
+  url?: string;
+  url_resolved?: string;
+  codec?: string;
+  bitrate?: number;
+}
 
 function midiToFreq(midi: number): number {
   return 440 * Math.pow(2, (midi - 69) / 12);
@@ -62,26 +70,54 @@ export class LofiAudioPlayer {
 
   constructor(onChange?: () => void) {
     this.onChange = onChange;
-    void this.tryLoadMp3Manifest();
+    void this.loadLofiRadioStations();
   }
 
-  private async tryLoadMp3Manifest(): Promise<void> {
+  private async loadLofiRadioStations(): Promise<void> {
     try {
-      const res = await fetch('/audio/tracks.json');
+      const res = await fetch(
+        'https://de1.api.radio-browser.info/json/stations/bytag/lofi?limit=15&hidebroken=true&order=votes&reverse=true'
+      );
       if (!res.ok) return;
-      const list = (await res.json()) as Array<{ title: string; url: string }>;
-      if (Array.isArray(list) && list.length > 0) {
-        const mp3Tracks: LofiTrack[] = list.map((item, i) => ({
-          title: item.title || `Track ${i + 1}`,
+      const stations = (await res.json()) as RadioBrowserStation[];
+      if (!Array.isArray(stations)) return;
+
+      const seen = new Set<string>();
+      const liveTracks: LofiTrack[] = [];
+      for (const s of stations) {
+        const rawUrl = (s.url_resolved || s.url || '').trim();
+        const codec = (s.codec || '').toUpperCase();
+        if (
+          !rawUrl.startsWith('https://') ||
+          !['MP3', 'AAC', 'AAC+', 'OGG'].includes(codec)
+        ) {
+          continue;
+        }
+        const cleanName = (s.name || 'Lofi Radio').trim().slice(0, 30);
+        if (seen.has(rawUrl) || seen.has(cleanName.toLowerCase())) continue;
+        seen.add(rawUrl);
+        seen.add(cleanName.toLowerCase());
+        liveTracks.push({
+          title: `Radio • ${cleanName}`,
           bpm: 75,
-          chords: PROCEDURAL_TRACKS[i % PROCEDURAL_TRACKS.length].chords,
-          mp3Url: item.url,
-        }));
-        this.tracks = [...mp3Tracks, ...PROCEDURAL_TRACKS];
-        this.onChange?.();
+          chords: PROCEDURAL_TRACKS[liveTracks.length % PROCEDURAL_TRACKS.length].chords,
+          streamUrl: rawUrl,
+        });
+        if (liveTracks.length >= 8) break;
+      }
+
+      if (liveTracks.length > 0) {
+        const wasPlaying = this.playing;
+        this.tracks = [...liveTracks, ...PROCEDURAL_TRACKS];
+        this.trackIndex = 0;
+        if (wasPlaying) {
+          this.play();
+        } else {
+          this.onChange?.();
+        }
       }
     } catch {
-      // Procedural lofi synth works out of the box
+      // Offline or API unreachable: procedural synth stations work out of the box
     }
   }
 
@@ -110,7 +146,6 @@ export class LofiAudioPlayer {
     mGain.connect(master);
     this.musicGain = mGain;
 
-    // Pink-ish noise buffer for road wind + rain ambience
     const noiseLen = ctx.sampleRate * 2;
     const noiseBuf = ctx.createBuffer(1, noiseLen, ctx.sampleRate);
     const data = noiseBuf.getChannelData(0);
@@ -142,7 +177,6 @@ export class LofiAudioPlayer {
     wGain.connect(master);
     noiseSrc.start();
 
-    // Soft rain hiss layer
     const rainSrc = ctx.createBufferSource();
     rainSrc.buffer = noiseBuf;
     rainSrc.loop = true;
@@ -208,10 +242,11 @@ export class LofiAudioPlayer {
     }
 
     const track = this.getCurrentTrack();
-    if (track.mp3Url) {
-      this.startMp3(track.mp3Url);
+    if (track.streamUrl) {
+      this.stopProceduralLoop();
+      this.startStream(track.streamUrl);
     } else {
-      this.stopMp3();
+      this.stopStream();
       this.startProceduralLoop();
     }
     this.onChange?.();
@@ -220,7 +255,7 @@ export class LofiAudioPlayer {
   public pause(): void {
     this.playing = false;
     this.stopProceduralLoop();
-    this.stopMp3();
+    this.stopStream();
     this.onChange?.();
   }
 
@@ -229,7 +264,7 @@ export class LofiAudioPlayer {
     this.stepCount = 0;
     if (this.playing) {
       this.stopProceduralLoop();
-      this.stopMp3();
+      this.stopStream();
       this.play();
     } else {
       this.play();
@@ -262,7 +297,6 @@ export class LofiAudioPlayer {
     const ctx = this.ctx;
     const now = ctx.currentTime;
 
-    // Low thud
     const osc = ctx.createOscillator();
     const g = ctx.createGain();
     osc.type = 'sawtooth';
@@ -275,7 +309,6 @@ export class LofiAudioPlayer {
     osc.start(now);
     osc.stop(now + 0.26);
 
-    // Metallic crunch noise burst
     const len = Math.floor(ctx.sampleRate * 0.18);
     const buf = ctx.createBuffer(1, len, ctx.sampleRate);
     const d = buf.getChannelData(0);
@@ -295,22 +328,38 @@ export class LofiAudioPlayer {
     src.start(now);
   }
 
-  private startMp3(url: string): void {
+  private startStream(url: string): void {
     if (!this.audioElement) {
       this.audioElement = new Audio();
-      this.audioElement.loop = true;
-      this.audioElement.volume = 0.55;
+      this.audioElement.volume = 0.52;
+      this.audioElement.addEventListener('error', () => {
+        if (!this.playing) return;
+        // Stream failed or blocked: seamlessly advance to next station or synth fallback
+        this.trackIndex = (this.trackIndex + 1) % this.tracks.length;
+        this.onChange?.();
+        const next = this.getCurrentTrack();
+        if (next.streamUrl && next.streamUrl !== url) {
+          this.startStream(next.streamUrl);
+        } else {
+          this.stopStream();
+          this.startProceduralLoop();
+        }
+      });
     }
     this.audioElement.src = url;
     this.audioElement.muted = this.muted;
     void this.audioElement.play().catch(() => {
-      this.startProceduralLoop();
+      if (this.playing) {
+        this.startProceduralLoop();
+      }
     });
   }
 
-  private stopMp3(): void {
+  private stopStream(): void {
     if (this.audioElement) {
       this.audioElement.pause();
+      this.audioElement.removeAttribute('src');
+      this.audioElement.load();
     }
   }
 
@@ -419,7 +468,7 @@ export class LofiAudioPlayer {
 
   public dispose(): void {
     this.stopProceduralLoop();
-    this.stopMp3();
+    this.stopStream();
     if (this.ctx) {
       void this.ctx.close();
       this.ctx = null;

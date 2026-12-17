@@ -4,6 +4,7 @@ import { WebSocketServer, WebSocket } from 'ws';
 import type {
   ClientMessage,
   DirectoryPlayer,
+  LeaderboardEntry,
   PlayerState,
   ServerMessage,
 } from './types.js';
@@ -23,6 +24,15 @@ interface ConnectedClient {
 }
 
 const clients = new Map<string, ConnectedClient>();
+const bestScores = new Map<string, { name: string; km: number; vehicleId: string }>();
+
+function recordScore(p: PlayerState): void {
+  const key = p.name.toLowerCase();
+  const prev = bestScores.get(key);
+  if (!prev || p.km >= prev.km) {
+    bestScores.set(key, { name: p.name, km: p.km, vehicleId: p.vehicleId });
+  }
+}
 
 function clamp(val: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, val));
@@ -146,6 +156,7 @@ wss.on('connection', (ws) => {
         if (parsed.name !== undefined) {
           client.player.name = sanitizeName(parsed.name, id);
         }
+        recordScore(client.player);
         break;
       }
 
@@ -203,6 +214,20 @@ const tickInterval = setInterval(() => {
     vehicleId: c.player.vehicleId,
   }));
 
+  const onlineNames = new Set(activeClients.map((c) => c.player.name.toLowerCase()));
+  for (const c of activeClients) {
+    recordScore(c.player);
+  }
+  const leaderboard: LeaderboardEntry[] = Array.from(bestScores.entries())
+    .sort((a, b) => b[1].km - a[1].km)
+    .slice(0, 15)
+    .map(([key, entry]) => ({
+      name: entry.name,
+      km: entry.km,
+      vehicleId: entry.vehicleId,
+      online: onlineNames.has(key),
+    }));
+
   for (const recipient of activeClients) {
     if (recipient.ws.readyState !== WebSocket.OPEN) continue;
 
@@ -220,6 +245,7 @@ const tickInterval = setInterval(() => {
       onlineCount,
       nearbyPlayers,
       directory,
+      leaderboard,
     });
   }
 }, TICK_MS);

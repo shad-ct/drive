@@ -23,6 +23,13 @@ interface DirectoryPlayer {
   vehicleId: string;
 }
 
+interface LeaderboardEntry {
+  name: string;
+  km: number;
+  vehicleId: string;
+  online: boolean;
+}
+
 type ClientMessage =
   | {
       type: 'join';
@@ -59,6 +66,7 @@ type ServerMessage =
       onlineCount: number;
       nearbyPlayers: PlayerState[];
       directory: DirectoryPlayer[];
+      leaderboard: LeaderboardEntry[];
     }
   | {
       type: 'chat';
@@ -87,10 +95,65 @@ function sanitizeVehicleId(raw: unknown): string {
   return cleaned || 'sedan';
 }
 
-export class DriveRoom extends DurableObject {
+export class DriveRoom extends DurableObject<Record<string, never>> {
   private clients = new Map<WebSocket, PlayerState>();
+  private bestScores = new Map<string, { name: string; km: number; vehicleId: string }>();
   private tickTimer: ReturnType<typeof setInterval> | null = null;
+  private tickCount = 0;
   private worldSeed = Math.floor(Math.random() * 1_000_000) + 1;
+
+  constructor(ctx: DurableObjectState, env: Record<string, never>) {
+    super(ctx, env);
+    ctx.blockConcurrencyWhile(async () => {
+      try {
+        ctx.storage.sql.exec(
+          `CREATE TABLE IF NOT EXISTS leaderboard (
+            key TEXT PRIMARY KEY,
+            name TEXT NOT NULL,
+            km REAL NOT NULL,
+            vehicle_id TEXT NOT NULL
+          )`
+        );
+        const rows = ctx.storage.sql
+          .exec<{ key: string; name: string; km: number; vehicle_id: string }>(
+            `SELECT key, name, km, vehicle_id FROM leaderboard ORDER BY km DESC LIMIT 30`
+          )
+          .toArray();
+        for (const r of rows) {
+          this.bestScores.set(r.key, {
+            name: r.name,
+            km: r.km,
+            vehicleId: r.vehicle_id,
+          });
+        }
+      } catch {
+        // Fallback cleanly to in-memory map if SQLite isn't available
+      }
+    });
+  }
+
+  private recordScore(p: PlayerState, persist = false): void {
+    const key = p.name.toLowerCase();
+    const prev = this.bestScores.get(key);
+    if (!prev || p.km > prev.km) {
+      this.bestScores.set(key, { name: p.name, km: p.km, vehicleId: p.vehicleId });
+      if (persist) {
+        try {
+          this.ctx.storage.sql.exec(
+            `INSERT INTO leaderboard (key, name, km, vehicle_id)
+             VALUES (?, ?, ?, ?)
+             ON CONFLICT(key) DO UPDATE SET name = excluded.name, km = excluded.km, vehicle_id = excluded.vehicle_id`,
+            key,
+            p.name,
+            p.km,
+            p.vehicleId
+          );
+        } catch {
+          // ignore storage write errors
+        }
+      }
+    }
+  }
 
   private sendJson(ws: WebSocket, msg: ServerMessage): void {
     try {
@@ -146,6 +209,22 @@ export class DriveRoom extends DurableObject {
       vehicleId: p.vehicleId,
     }));
 
+    this.tickCount += 1;
+    const persistNow = this.tickCount % 30 === 0; // persist every ~2s
+    const onlineNames = new Set(active.map(([, p]) => p.name.toLowerCase()));
+    for (const [, p] of active) {
+      this.recordScore(p, persistNow);
+    }
+    const leaderboard: LeaderboardEntry[] = Array.from(this.bestScores.entries())
+      .sort((a, b) => b[1].km - a[1].km)
+      .slice(0, 15)
+      .map(([key, entry]) => ({
+        name: entry.name,
+        km: entry.km,
+        vehicleId: entry.vehicleId,
+        online: onlineNames.has(key),
+      }));
+
     for (const [recipientWs, recipient] of active) {
       const nearbyPlayers: PlayerState[] = [];
       for (const [, other] of active) {
@@ -161,6 +240,7 @@ export class DriveRoom extends DurableObject {
         onlineCount,
         nearbyPlayers,
         directory,
+        leaderboard,
       });
     }
   }
@@ -302,6 +382,8 @@ export class DriveRoom extends DurableObject {
     });
 
     serverWs.addEventListener('close', () => {
+      const leaving = this.clients.get(serverWs);
+      if (leaving) this.recordScore(leaving, true);
       this.removeClient(serverWs);
     });
 

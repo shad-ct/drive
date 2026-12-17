@@ -15,6 +15,13 @@ export interface DirectoryPlayer {
   vehicleId: string;
 }
 
+export interface LeaderboardEntry {
+  name: string;
+  km: number;
+  vehicleId: string;
+  online: boolean;
+}
+
 export type ClientMessage =
   | {
       type: 'join';
@@ -62,5 +69,6 @@ export type ServerMessage =
       onlineCount: number;
       nearbyPlayers: PlayerState[];
       directory: DirectoryPlayer[];
+      leaderboard: LeaderboardEntry[];
     }
   | ChatBroadcast;

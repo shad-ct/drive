@@ -285,6 +285,13 @@ body,
   color: var(--text-dim);
 }
 
+.road-style-badge {
+  margin-top: 4px;
+  font-size: 10px;
+  color: #fde68a;
+  letter-spacing: 0.03em;
+}
+
 .biome-progress-track {
   margin-top: 7px;
   width: 100%;
@@ -699,6 +706,26 @@ body,
 .tp-driver-km {
   font-size: 9px;
   color: #fde68a;
+}
+
+.lb-rank {
+  font-weight: 800;
+  color: #fde68a;
+  min-width: 28px;
+}
+
+.lb-online-dot {
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #475569;
+  margin-right: 6px;
+}
+
+.lb-online-dot.live {
+  background: #34d399;
+  box-shadow: 0 0 6px #34d399;
 }
 
 @media (max-width: 900px) {

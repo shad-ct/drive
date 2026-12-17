@@ -1,7 +1,29 @@
 import { VEHICLE_MANIFEST } from '../assets/manifest';
 import type { LofiAudioPlayer } from '../audio/LofiAudio';
-import type { DirectoryPlayer } from '../network/NetworkClient';
-import { BIOME_SPAN_KM, getBiomeSampleAtKm } from '../world/biomes';
+import type { DirectoryPlayer, LeaderboardEntry } from '../network/NetworkClient';
+import {
+  BIOME_SPAN_KM,
+  type RoadStyle,
+  findFirstKmForBiome,
+  getBiomeSampleAtKm,
+  getRoadStyleAtKm,
+} from '../world/biomes';
+import { getHighwayPoint, getSplitState } from '../world/RoadCurve';
+
+const ROAD_STYLE_LABELS: Record<RoadStyle, string> = {
+  highway: 'Express Highway',
+  scenic_two_lane: 'Scenic 2-Lane',
+  snowy_pass: 'Snowy Alpine Pass',
+  coastal_boardwalk: 'Coastal Boardwalk',
+  cobblestone: 'Stone Cobblestone',
+  synth_neon: 'Neon Synthway',
+  desert_canyon: 'Canyon Highway',
+  race_circuit: 'Speedway Circuit',
+  flyover: 'Sky Flyover Viaduct',
+  hill_crest: 'Hill Crest Route',
+  offroad: 'Dirt Offroad Trail',
+  beach_road: 'Beach Sand Road',
+};
 
 export interface HudCallbacks {
   onSelectVehicle: (vehicleId: string) => void;
@@ -28,6 +50,7 @@ export class HudController {
   private readonly biomeSubEl = document.getElementById('biome-sub')!;
   private readonly biomeDotEl = document.getElementById('biome-dot')!;
   private readonly biomeProgressEl = document.getElementById('biome-progress')!;
+  private readonly roadStyleLabelEl = document.getElementById('road-style-label')!;
   private readonly todLabelEl = document.getElementById('tod-label')!;
   private readonly weatherLabelEl = document.getElementById('weather-label')!;
   private readonly btnTod = document.getElementById('btn-tod')!;
@@ -68,8 +91,14 @@ export class HudController {
   private readonly btnTeleportClose = document.getElementById('btn-teleport-close')!;
   private readonly tpKmInput = document.getElementById('tp-km-input') as HTMLInputElement;
   private readonly btnTpKm = document.getElementById('btn-tp-km')!;
+  private readonly btnTpBeach = document.getElementById('btn-tp-beach')!;
   private readonly tpBiomeGrid = document.getElementById('tp-biome-grid')!;
   private readonly tpDriversList = document.getElementById('tp-drivers-list')!;
+
+  private readonly leaderboardDrawer = document.getElementById('leaderboard-drawer')!;
+  private readonly btnLeaderboard = document.getElementById('btn-leaderboard')!;
+  private readonly btnLeaderboardClose = document.getElementById('btn-leaderboard-close')!;
+  private readonly leaderboardList = document.getElementById('leaderboard-list')!;
 
   private readonly crashFlashEl = document.getElementById('crash-flash')!;
   private crashFlashTimer: number | null = null;
@@ -79,12 +108,15 @@ export class HudController {
   private currentVehicleId = 'sedan';
   private garageOpen = false;
   private teleportOpen = false;
+  private leaderboardOpen = false;
   private zenMode = false;
   private zenToastTimer: number | null = null;
   private chatScope: 'global' | 'nearby' = 'global';
   private directory: DirectoryPlayer[] = [];
+  private leaderboard: LeaderboardEntry[] = [];
   private selfId = 'local-player';
   private lastDirectoryRender = 0;
+  private lastLeaderboardRender = 0;
 
   constructor(
     audio: LofiAudioPlayer,
@@ -117,6 +149,17 @@ export class HudController {
 
     this.btnTeleport.addEventListener('click', () => this.toggleTeleport());
     this.btnTeleportClose.addEventListener('click', () => this.setTeleportOpen(false));
+
+    this.btnLeaderboard.addEventListener('click', () => this.toggleLeaderboard());
+    this.btnLeaderboardClose.addEventListener('click', () =>
+      this.setLeaderboardOpen(false)
+    );
+
+    this.btnTpBeach.addEventListener('click', () => {
+      const beachKm = findFirstKmForBiome('beach');
+      this.callbacks.onTeleportKm(beachKm);
+      this.setTeleportOpen(false);
+    });
 
     this.btnTpKm.addEventListener('click', () => {
       const val = Number(this.tpKmInput.value);
@@ -236,6 +279,7 @@ export class HudController {
     if (enabled) {
       this.setGarageOpen(false);
       this.setTeleportOpen(false);
+      this.setLeaderboardOpen(false);
       if (document.activeElement instanceof HTMLElement) {
         document.activeElement.blur();
       }
@@ -275,7 +319,10 @@ export class HudController {
 
   public setGarageOpen(open: boolean): void {
     this.garageOpen = open;
-    if (open) this.setTeleportOpen(false);
+    if (open) {
+      this.setTeleportOpen(false);
+      this.setLeaderboardOpen(false);
+    }
     this.garageDrawer.classList.toggle('hidden', !open);
   }
 
@@ -291,6 +338,7 @@ export class HudController {
     this.teleportOpen = open;
     if (open) {
       this.setGarageOpen(false);
+      this.setLeaderboardOpen(false);
       this.renderTeleportDrivers();
     }
     this.teleportDrawer.classList.toggle('hidden', !open);
@@ -298,6 +346,24 @@ export class HudController {
 
   public isTeleportOpen(): boolean {
     return this.teleportOpen;
+  }
+
+  public toggleLeaderboard(): void {
+    this.setLeaderboardOpen(!this.leaderboardOpen);
+  }
+
+  public setLeaderboardOpen(open: boolean): void {
+    this.leaderboardOpen = open;
+    if (open) {
+      this.setGarageOpen(false);
+      this.setTeleportOpen(false);
+      this.renderLeaderboard();
+    }
+    this.leaderboardDrawer.classList.toggle('hidden', !open);
+  }
+
+  public isLeaderboardOpen(): boolean {
+    return this.leaderboardOpen;
   }
 
   public setSelfId(id: string): void {
@@ -315,25 +381,100 @@ export class HudController {
     }
   }
 
+  public setLeaderboard(entries: LeaderboardEntry[]): void {
+    this.leaderboard = entries;
+    if (this.leaderboardOpen) {
+      const now = performance.now();
+      if (now - this.lastLeaderboardRender > 750) {
+        this.lastLeaderboardRender = now;
+        this.renderLeaderboard();
+      }
+    }
+  }
+
   public refreshTeleportBiomes(): void {
     this.renderBiomeTeleportButtons();
   }
 
   private renderBiomeTeleportButtons(): void {
     this.tpBiomeGrid.innerHTML = '';
-    for (let idx = 0; idx < 9; idx++) {
-      const km = idx * BIOME_SPAN_KM + 0.1;
+    for (let idx = 0; idx < 11; idx++) {
+      const km = idx * BIOME_SPAN_KM + 0.15;
       const sample = getBiomeSampleAtKm(km);
       const btn = document.createElement('button');
       btn.type = 'button';
       btn.className = 'btn-chip';
       btn.textContent = `${idx * BIOME_SPAN_KM}km • ${sample.primary.id}`;
+      if (sample.primary.id === 'beach') {
+        btn.classList.add('active');
+      }
       btn.addEventListener('click', () => {
         this.callbacks.onTeleportKm(km);
         this.setTeleportOpen(false);
       });
       this.tpBiomeGrid.appendChild(btn);
     }
+  }
+
+  private renderLeaderboard(): void {
+    this.leaderboardList.innerHTML = '';
+    if (this.leaderboard.length === 0) {
+      const empty = document.createElement('div');
+      empty.className = 'tp-driver-row';
+      empty.textContent = 'Connect online to record and view top drivers.';
+      this.leaderboardList.appendChild(empty);
+      return;
+    }
+
+    this.leaderboard.forEach((entry, idx) => {
+      const row = document.createElement('div');
+      row.className = 'tp-driver-row';
+
+      const left = document.createElement('div');
+      left.style.display = 'flex';
+      left.style.alignItems = 'center';
+      left.style.gap = '6px';
+
+      const rank = document.createElement('span');
+      rank.className = 'lb-rank';
+      rank.textContent = idx === 0 ? '#1' : `#${idx + 1}`;
+
+      const info = document.createElement('div');
+      info.className = 'tp-driver-info';
+
+      const nameRow = document.createElement('span');
+      const dot = document.createElement('span');
+      dot.className = `lb-online-dot ${entry.online ? 'live' : ''}`;
+      nameRow.appendChild(dot);
+      nameRow.appendChild(document.createTextNode(entry.name));
+
+      const kmRow = document.createElement('span');
+      kmRow.className = 'tp-driver-km';
+      kmRow.textContent = `${entry.km.toFixed(2)} km • ${entry.vehicleId}`;
+
+      info.append(nameRow, kmRow);
+      left.append(rank, info);
+      row.appendChild(left);
+
+      const onlineTarget = this.directory.find(
+        (d) =>
+          d.name.toLowerCase() === entry.name.toLowerCase() &&
+          d.id !== this.selfId
+      );
+      if (onlineTarget) {
+        const warpBtn = document.createElement('button');
+        warpBtn.type = 'button';
+        warpBtn.className = 'btn-chip accent';
+        warpBtn.textContent = 'Warp';
+        warpBtn.addEventListener('click', () => {
+          this.callbacks.onTeleportPlayer(onlineTarget);
+          this.setLeaderboardOpen(false);
+        });
+        row.appendChild(warpBtn);
+      }
+
+      this.leaderboardList.appendChild(row);
+    });
   }
 
   private renderTeleportDrivers(): void {
@@ -474,6 +615,13 @@ export class HudController {
     this.biomeDotEl.style.color = primary.accentHex;
     this.biomeProgressEl.style.width = `${progressPct.toFixed(1)}%`;
     this.biomeProgressEl.style.background = primary.accentHex;
+
+    const pt = getHighwayPoint(km);
+    const split = getSplitState(km);
+    const styleKey: RoadStyle =
+      pt.flyoverLift > 0.8 ? 'flyover' : getRoadStyleAtKm(km);
+    const splitTag = split.splitGap > 0.35 ? ' • 2-Way Split' : '';
+    this.roadStyleLabelEl.textContent = `Road: ${ROAD_STYLE_LABELS[styleKey]}${splitTag}`;
   }
 
   public appendChatMessage(

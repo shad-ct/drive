@@ -39,7 +39,8 @@
               <span class="biome-dot" id="biome-dot"></span>
               <span class="biome-name" id="biome-name">Snowy Mountain Pass</span>
             </div>
-            <div class="biome-sub" id="biome-sub">Crisp alpine snow • Warm cabin lights</div>
+            <div class="biome-sub" id="biome-sub">Alpine peaks • Warm cabins</div>
+            <div class="road-style-badge" id="road-style-label">Road: Highway</div>
             <div class="biome-progress-track">
               <div class="biome-progress-fill" id="biome-progress"></div>
             </div>
@@ -89,6 +90,9 @@
             <div class="action-row">
               <button class="btn-chip accent" id="btn-teleport" title="Teleport to Driver or KM (G)">
                 Teleport [G]
+              </button>
+              <button class="btn-chip accent" id="btn-leaderboard" title="Global Leaderboard (B)">
+                Ranks [B]
               </button>
               <button class="btn-chip accent" id="btn-garage" title="Switch vehicle (V)">
                 Garage [V]
@@ -143,6 +147,7 @@
           <span><b>W/S</b> Cruise</span>
           <span><b>A/D</b> Steer</span>
           <span><b>F</b> Pure Ride</span>
+          <span><b>B</b> Ranks</span>
           <span><b>L</b> Lights</span>
           <span><b>T/Y</b> Time/Weather</span>
           <span><b>G</b> Teleport</span>
@@ -167,7 +172,7 @@
           </div>
 
           <div class="tp-section">
-            <div class="tp-label">Jump to Highway Kilometer</div>
+            <div class="tp-label">Jump to Highway Kilometer & Places</div>
             <div class="tp-km-row">
               <input
                 id="tp-km-input"
@@ -177,6 +182,7 @@
                 placeholder="e.g. 6.5"
               />
               <button class="btn-chip accent" id="btn-tp-km">Warp to KM</button>
+              <button class="btn-chip active" id="btn-tp-beach">Beach Road</button>
             </div>
             <div class="tp-biome-grid" id="tp-biome-grid"></div>
           </div>
@@ -185,6 +191,15 @@
             <div class="tp-label">Warp to Online Driver</div>
             <div class="tp-drivers-list" id="tp-drivers-list"></div>
           </div>
+        </div>
+
+        <!-- Leaderboard Drawer -->
+        <div class="drawer hidden" id="leaderboard-drawer">
+          <div class="drawer-header">
+            <span>GLOBAL LEADERBOARD • DISTANCE</span>
+            <button class="btn-chip" id="btn-leaderboard-close">Close [B]</button>
+          </div>
+          <div class="tp-drivers-list" id="leaderboard-list"></div>
         </div>
       </div>
     </div>
