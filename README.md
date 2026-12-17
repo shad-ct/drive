@@ -81,11 +81,23 @@ npm run build
 
 ## Deployment
 
+### Option 1: All-in-One on Cloudflare Workers + Durable Objects (`cf` CLI)
+Hosts **both** the Vite frontend static assets and the stateful WebSocket Durable Object (`DriveRoom`) at one edge URL:
+
+```bash
+cd cloudflare
+npm install
+NODE_OPTIONS="--import ./strip-ts-hook.mjs" npx cf build
+npx cf deploy --prebuilt --mode production
+```
+
+### Option 2: Vercel (Frontend) + Render or Cloudflare (Backend)
 - **Backend (Render)**: Deploy using `render.yaml` (`rootDir: server`, `buildCommand: npm install && npm run build`, `startCommand: npm start`).
-- **Frontend (Vercel)**: Deploy with `vercel.json` (`buildCommand: npm run build --workspace=client`, `outputDirectory: client/dist`) and set environment variable `VITE_WS_URL=wss://<your-render-service>.onrender.com`.
+- **Frontend (Vercel)**: Deploy with `vercel.json` (`buildCommand: npm run build --workspace=client`, `outputDirectory: client/dist`) and set environment variable `VITE_WS_URL=wss://<your-backend-host>/ws`.
 
 ---
 
 ## Credits
 
 - 3D Low-Poly Kits by [Kenney.nl](https://kenney.nl) (CC0).
+

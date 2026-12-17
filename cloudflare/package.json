@@ -1,0 +1,22 @@
+{
+  "name": "drive-cloudflare",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "cf dev",
+    "build": "cf build",
+    "deploy": "cf deploy"
+  },
+  "dependencies": {
+    "three": "^0.174.0"
+  },
+  "devDependencies": {
+    "@cloudflare/vite-plugin": "latest",
+    "@cloudflare/workers-types": "latest",
+    "cf": "latest",
+    "tsx": "^4.23.16",
+    "typescript": "^5.8.2",
+    "vite": "^7.0.0"
+  }
+}

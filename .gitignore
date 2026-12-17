@@ -1,4 +1,7 @@
 node_modules/
+cloudflare/node_modules/
+cloudflare/.cloudflare/
+cloudflare/dist/
 client/dist/
 server/dist/
 .vercel/
@@ -8,3 +11,4 @@ kenney-assets/
 raw-assets/
 *.log
 .DS_Store
+.vercel

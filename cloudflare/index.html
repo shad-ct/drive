@@ -1,0 +1,193 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>DRIVE — Endless Lofi Highway</title>
+  </head>
+  <body>
+    <div id="app">
+      <div id="canvas-root"></div>
+      <div id="bubble-layer"></div>
+      <div id="crash-flash" class="crash-flash">IMPACT!</div>
+      <div id="zen-toast" class="zen-toast">PURE RIDE • Press F to show HUD</div>
+
+      <!-- First-Launch Driver Name Modal -->
+      <div class="name-modal hidden" id="name-modal">
+        <div class="name-modal-card">
+          <div class="name-modal-title">DRIVE</div>
+          <div class="name-modal-sub">One shared highway. Enter your driver name to roll out.</div>
+          <div class="name-modal-row">
+            <input
+              id="name-modal-input"
+              type="text"
+              maxlength="18"
+              placeholder="e.g. MidnightFox"
+              autocomplete="off"
+            />
+            <button class="btn-chip accent" id="btn-name-start">Drive [Enter]</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Minimalist Retro HUD -->
+      <div id="hud">
+        <!-- Top-Left: Biome, Atmosphere & Lofi Music Widget -->
+        <div class="hud-corner top-left">
+          <div class="panel biome-panel">
+            <div class="biome-header">
+              <span class="biome-dot" id="biome-dot"></span>
+              <span class="biome-name" id="biome-name">Snowy Mountain Pass</span>
+            </div>
+            <div class="biome-sub" id="biome-sub">Crisp alpine snow • Warm cabin lights</div>
+            <div class="biome-progress-track">
+              <div class="biome-progress-fill" id="biome-progress"></div>
+            </div>
+            <div class="atmo-controls">
+              <button class="btn-chip" id="btn-tod" title="Cycle Time of Day (T)">
+                Time: <span id="tod-label">Auto</span> [T]
+              </button>
+              <button class="btn-chip" id="btn-weather" title="Cycle Weather (Y)">
+                Weather: <span id="weather-label">Auto</span> [Y]
+              </button>
+            </div>
+          </div>
+
+          <div class="panel music-panel">
+            <div class="music-title-row">
+              <span class="music-icon">♫</span>
+              <span class="music-track" id="music-track">01 • Midnight Rhodes</span>
+            </div>
+            <div class="music-controls">
+              <button class="btn-chip" id="btn-play" title="Play / Pause">Play</button>
+              <button class="btn-chip" id="btn-next" title="Next track">Next</button>
+              <button class="btn-chip" id="btn-mute" title="Mute / Unmute (M)">Mute [M]</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Top-Right: Online / Nearby / Lights / Garage / Teleport -->
+        <div class="hud-corner top-right">
+          <div class="panel status-panel">
+            <div class="status-row">
+              <span class="net-dot" id="net-dot"></span>
+              <span id="net-label">Connecting...</span>
+            </div>
+            <div class="stats-row">
+              <span>Online: <strong id="online-count">1</strong></span>
+              <span class="sep">•</span>
+              <span>Nearby: <strong id="nearby-count">0</strong></span>
+            </div>
+            <div class="action-row">
+              <button class="btn-chip" id="btn-name" title="Change driver name">
+                <span id="driver-name-label">Driver</span>
+              </button>
+              <button class="btn-chip active" id="btn-lights" title="Toggle Headlights (L)">
+                Lights: ON [L]
+              </button>
+            </div>
+            <div class="action-row">
+              <button class="btn-chip accent" id="btn-teleport" title="Teleport to Driver or KM (G)">
+                Teleport [G]
+              </button>
+              <button class="btn-chip accent" id="btn-garage" title="Switch vehicle (V)">
+                Garage [V]
+              </button>
+              <button class="btn-chip" id="btn-zen" title="Pure Ride Fullscreen (F)">
+                Zen [F]
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Bottom-Left: Global + Proximity Chat -->
+        <div class="hud-corner bottom-left">
+          <div class="chat-feed" id="chat-feed"></div>
+          <div class="chat-input-wrap" id="chat-input-wrap">
+            <button class="btn-chip active" id="btn-chat-scope" title="Toggle Global vs Nearby chat">
+              GLOBAL
+            </button>
+            <input
+              id="chat-input"
+              type="text"
+              maxlength="140"
+              placeholder="Enter to chat globally (or /tp 6, /tp name)..."
+              autocomplete="off"
+            />
+            <button class="btn-chip accent" id="btn-chat-send" title="Send message">
+              Send
+            </button>
+          </div>
+        </div>
+
+        <!-- Bottom-Right: Speedometer & KM Odometer -->
+        <div class="hud-corner bottom-right">
+          <div class="panel speed-panel">
+            <div class="speed-main">
+              <span class="speed-value" id="speed-value">72</span>
+              <span class="speed-unit">km/h</span>
+            </div>
+            <div class="speed-bar-track">
+              <div class="speed-bar-fill" id="speed-bar"></div>
+              <div class="speed-cruise-marker" id="cruise-marker"></div>
+            </div>
+            <div class="speed-meta">
+              <span>CRUISE <strong id="cruise-value">72</strong></span>
+              <span class="odometer" id="km-odometer">0000.00 km</span>
+            </div>
+          </div>
+        </div>
+
+        <!-- Bottom-Center: Controls Legend -->
+        <div class="controls-hint" id="controls-hint">
+          <span><b>W/S</b> Cruise</span>
+          <span><b>A/D</b> Steer</span>
+          <span><b>F</b> Pure Ride</span>
+          <span><b>L</b> Lights</span>
+          <span><b>T/Y</b> Time/Weather</span>
+          <span><b>G</b> Teleport</span>
+          <span><b>V</b> Garage</span>
+          <span><b>Enter</b> Chat</span>
+        </div>
+
+        <!-- Vehicle Garage Drawer -->
+        <div class="drawer hidden" id="garage-drawer">
+          <div class="drawer-header">
+            <span>VEHICLE GARAGE</span>
+            <button class="btn-chip" id="btn-garage-close">Close [V]</button>
+          </div>
+          <div class="garage-grid" id="garage-grid"></div>
+        </div>
+
+        <!-- Teleport Drawer -->
+        <div class="drawer hidden" id="teleport-drawer">
+          <div class="drawer-header">
+            <span>TELEPORT • KM & DRIVERS</span>
+            <button class="btn-chip" id="btn-teleport-close">Close [G]</button>
+          </div>
+
+          <div class="tp-section">
+            <div class="tp-label">Jump to Highway Kilometer</div>
+            <div class="tp-km-row">
+              <input
+                id="tp-km-input"
+                type="number"
+                min="0"
+                step="0.5"
+                placeholder="e.g. 6.5"
+              />
+              <button class="btn-chip accent" id="btn-tp-km">Warp to KM</button>
+            </div>
+            <div class="tp-biome-grid" id="tp-biome-grid"></div>
+          </div>
+
+          <div class="tp-section">
+            <div class="tp-label">Warp to Online Driver</div>
+            <div class="tp-drivers-list" id="tp-drivers-list"></div>
+          </div>
+        </div>
+      </div>
+    </div>
+    <script type="module" src="../client/src/main.ts"></script>
+  </body>
+</html>
