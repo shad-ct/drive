@@ -229,6 +229,7 @@ export type BiomeId =
   | 'forest'
   | 'autumn'
   | 'desert'
+  | 'beach'
   | 'suburban'
   | 'pirate'
   | 'medieval'
@@ -278,6 +279,14 @@ export const BIOME_PROP_MANIFEST: Record<BiomeId, PropManifestEntry[]> = {
     { id: 'rock_largeD', path: '/assets/biomes/desert/nature-kit/rock_largeD.glb', targetHeight: 3.2, fallbackKind: 'rock', fallbackColor: 0xb45309 },
     { id: 'statue_obelisk', path: '/assets/biomes/desert/nature-kit/statue_obelisk.glb', targetHeight: 6.2, fallbackKind: 'tower', fallbackColor: 0xd6d3d1 },
     { id: 'sand-rocks', path: '/assets/biomes/desert/hexagon-kit/sand-rocks.glb', targetHeight: 3.5, fallbackKind: 'rock', fallbackColor: 0xeab308 },
+  ],
+  beach: [
+    { id: 'tree_palm', path: '/assets/biomes/pirate/nature-kit/tree_palm.glb', targetHeight: 7.2, fallbackKind: 'palm', fallbackColor: 0x4ade80, scaleJitter: [0.85, 1.3] },
+    { id: 'tree_palmTall', path: '/assets/biomes/pirate/nature-kit/tree_palmTall.glb', targetHeight: 8.6, fallbackKind: 'palm', fallbackColor: 0x22c55e, scaleJitter: [0.9, 1.25] },
+    { id: 'tree_palmBend', path: '/assets/biomes/pirate/nature-kit/tree_palmBend.glb', targetHeight: 6.8, fallbackKind: 'palm', fallbackColor: 0x86efac },
+    { id: 'cliff_block_rock', path: '/assets/biomes/desert/nature-kit/cliff_block_rock.glb', targetHeight: 5.5, fallbackKind: 'rock', fallbackColor: 0x94a3b8, scaleJitter: [0.9, 1.3] },
+    { id: 'water-rocks', path: '/assets/biomes/pirate/hexagon-kit/water-rocks.glb', targetHeight: 3.2, fallbackKind: 'rock', fallbackColor: 0x64748b },
+    { id: 'canoe', path: '/assets/biomes/pirate/nature-kit/canoe.glb', targetHeight: 1.4, fallbackKind: 'prop', fallbackColor: 0xb45309 },
   ],
   suburban: [
     { id: 'building-type-a', path: '/assets/biomes/suburban/city-kit-suburban/building-type-a.glb', targetHeight: 6.2, fallbackKind: 'building', fallbackColor: 0xfca5a5 },

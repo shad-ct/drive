@@ -2,9 +2,25 @@ import * as THREE from 'three';
 import { getVehicleEntry } from '../assets/manifest';
 import { loadVehicleModel } from '../assets/loader';
 import { laneToWorldX } from '../world/HighwayWorld';
+import { getHighwayPoint, getSplitState } from '../world/RoadCurve';
 
 export const MIN_SPEED_KMH = 0;
 export const DEFAULT_CRUISE_KMH = 72;
+
+export function laneToSplitLateralMeters(lane: number, km: number): number {
+  const split = getSplitState(km);
+  if (split.splitGap <= 0.02) {
+    return laneToWorldX(lane);
+  }
+  const branch = lane < 0 ? -1 : 1;
+  // Map [-1..-0.05] -> [-1..+1] on Left branch, [+0.05..+1] -> [-1..+1] on Right branch
+  const localNorm =
+    branch < 0
+      ? THREE.MathUtils.clamp((lane + 0.525) / 0.475, -1, 1)
+      : THREE.MathUtils.clamp((lane - 0.525) / 0.475, -1, 1);
+  const splitLat = branch * split.splitOffset + localNorm * 3.3;
+  return THREE.MathUtils.lerp(laneToWorldX(lane), splitLat, split.splitGap);
+}
 
 interface CrashParticle {
   mesh: THREE.Mesh;
@@ -56,13 +72,11 @@ export class PlayerCar {
     this.group.add(this.bodyMount);
     this.group.add(this.fxGroup);
 
-    // Warm dual headlights pointing forward (-Z)
     this.headlightLeft = this.createHeadlight(-0.62);
     this.headlightRight = this.createHeadlight(0.62);
     this.group.add(this.headlightLeft, this.headlightLeft.target);
     this.group.add(this.headlightRight, this.headlightRight.target);
 
-    // Translucent ground headlight beams
     this.beamMat = new THREE.MeshBasicMaterial({
       color: 0xfef08a,
       transparent: true,
@@ -77,7 +91,6 @@ export class PlayerCar {
     this.beamMeshR.position.set(0.6, 0.16, -7.2);
     this.bodyMount.add(this.beamMeshL, this.beamMeshR);
 
-    // Front headlight lens glow meshes
     this.frontLensMat = new THREE.MeshBasicMaterial({ color: 0xfef9c3 });
     const lensGeo = new THREE.BoxGeometry(0.28, 0.14, 0.08);
     this.frontLensL = new THREE.Mesh(lensGeo, this.frontLensMat);
@@ -86,7 +99,6 @@ export class PlayerCar {
     this.frontLensR.position.set(0.6, 0.56, -2.06);
     this.bodyMount.add(this.frontLensL, this.frontLensR);
 
-    // Crisp red taillights at rear (+Z)
     this.tailLeftMat = new THREE.MeshBasicMaterial({ color: 0xef4444 });
     this.tailRightMat = new THREE.MeshBasicMaterial({ color: 0xef4444 });
     const tailGeo = new THREE.BoxGeometry(0.32, 0.14, 0.08);
@@ -161,10 +173,13 @@ export class PlayerCar {
     if (this.crashCooldown > 0) return;
     this.crashCooldown = 0.75;
 
-    // Arcade bounce & speed loss (cruise target drops slightly, recovers if user holds W)
-    const dir = pushLaneDir === 0 ? (Math.random() < 0.5 ? -1 : 1) : Math.sign(pushLaneDir);
+    const dir =
+      pushLaneDir === 0 ? (Math.random() < 0.5 ? -1 : 1) : Math.sign(pushLaneDir);
     this.lateralVelocity = dir * (1.8 + severity * 0.9);
-    this.speedKmh = Math.max(12, this.speedKmh * (0.45 - 0.1 * Math.min(1, severity)));
+    this.speedKmh = Math.max(
+      12,
+      this.speedKmh * (0.45 - 0.1 * Math.min(1, severity))
+    );
     this.crashSpin = dir * (0.45 + severity * 0.25);
 
     this.spawnCrashSparks(14);
@@ -205,7 +220,6 @@ export class PlayerCar {
       this.crashCooldown = Math.max(0, this.crashCooldown - dt);
     }
 
-    // Update crash spark particles
     for (let i = this.particles.length - 1; i >= 0; i--) {
       const p = this.particles[i];
       p.life += dt;
@@ -224,7 +238,6 @@ export class PlayerCar {
       (p.mesh.material as THREE.MeshBasicMaterial).opacity = t;
     }
 
-    // Cruise control target speed adjustment scaled to vehicle topSpeedKmh
     const cruiseRate = 55 + (this.maxSpeedKmh - 135) * 0.35;
     if (input.throttle > 0) {
       this.targetSpeedKmh = Math.min(
@@ -251,7 +264,6 @@ export class PlayerCar {
 
     this.km += (this.speedKmh / 3600) * dt;
 
-    // Lateral steering scaled to vehicle handling
     const speedFactor = THREE.MathUtils.clamp(this.speedKmh / 45, 0.25, 1.0);
     const desiredLatVel = input.steer * this.handling * speedFactor;
     if (this.crashCooldown < 0.45) {
@@ -262,12 +274,31 @@ export class PlayerCar {
       );
     }
 
+    const prevLane = this.lane;
     this.lane += this.lateralVelocity * dt;
     let hitWall = false;
+
+    const split = getSplitState(this.km);
+    if (split.splitGap > 0.38) {
+      // Median island is open: keep player cleanly inside Left ([-0.96, -0.1]) or Right ([+0.1, +0.96]) branch
+      const branch = prevLane < 0 ? -1 : 1;
+      if (branch < 0 && this.lane > -0.1) {
+        this.lane = -0.1;
+        this.lateralVelocity = Math.min(0, this.lateralVelocity);
+      } else if (branch > 0 && this.lane < 0.1) {
+        this.lane = 0.1;
+        this.lateralVelocity = Math.max(0, this.lateralVelocity);
+      }
+    }
+
     if (Math.abs(this.lane) > 0.98) {
       const side = Math.sign(this.lane);
       this.lane = side * 0.96;
-      if (this.speedKmh > 40 && Math.abs(this.lateralVelocity) > 0.35 && this.canCrash()) {
+      if (
+        this.speedKmh > 40 &&
+        Math.abs(this.lateralVelocity) > 0.35 &&
+        this.canCrash()
+      ) {
         this.triggerCrash(-side, 0.65);
         hitWall = true;
       } else {
@@ -275,9 +306,10 @@ export class PlayerCar {
       }
     }
 
-    this.group.position.x = laneToWorldX(this.lane);
+    this.group.position.x = laneToSplitLateralMeters(this.lane, this.km);
 
-    // Body yaw, roll & crash wobble
+    // Slope pitch (uphill/downhill) + steering yaw/roll
+    const roadPt = getHighwayPoint(this.km);
     this.crashSpin *= Math.exp(-6 * dt);
     const targetYaw = -this.lateralVelocity * 0.16 + this.crashSpin;
     const targetRoll = -this.lateralVelocity * 0.09;
@@ -287,6 +319,11 @@ export class PlayerCar {
         ? Math.sin(this.elapsed * (12 + speedNorm * 14)) * 0.018 * speedNorm
         : 0;
 
+    this.bodyMount.rotation.x = THREE.MathUtils.lerp(
+      this.bodyMount.rotation.x,
+      roadPt.pitch,
+      1 - Math.exp(-8 * dt)
+    );
     this.bodyMount.rotation.y = THREE.MathUtils.lerp(
       this.bodyMount.rotation.y,
       targetYaw,

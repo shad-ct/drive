@@ -8,7 +8,7 @@ import { PlayerCar } from './entities/PlayerCar';
 import { RemoteCarManager } from './entities/RemoteCarManager';
 import { type DirectoryPlayer, NetworkClient } from './network/NetworkClient';
 import { HudController } from './ui/HudController';
-import { HighwayWorld, laneToWorldX } from './world/HighwayWorld';
+import { HighwayWorld } from './world/HighwayWorld';
 import { WeatherAndLightingSystem } from './world/WeatherAndLighting';
 import { computeBlendedAtmosphere, setWorldSeed } from './world/biomes';
 
@@ -386,7 +386,7 @@ function bootstrap(): void {
     // Update remote players
     remoteCars.update(dt, playerCar.km);
 
-    // Collision detection against traffic/remote cars & roadside barriers
+    // Collision detection against nearby online players
     if (playerCar.canCrash()) {
       const px = playerCar.group.position.x;
       for (const other of remoteCars.getColliders()) {
@@ -395,18 +395,6 @@ function bootstrap(): void {
           triggerImpact(pushDir, 1.0);
           remoteCars.bumpCar(other.id, -pushDir);
           break;
-        }
-      }
-
-      if (playerCar.canCrash()) {
-        for (const hazard of world.getNearbyHazards(playerCar.km)) {
-          const dz = Math.abs((hazard.km - playerCar.km) * 1000);
-          const dx = Math.abs(laneToWorldX(hazard.lane) - px);
-          if (dz < 2.2 && dx < hazard.radiusX + 0.9) {
-            const pushDir = px >= laneToWorldX(hazard.lane) ? 1 : -1;
-            triggerImpact(pushDir, 0.85);
-            break;
-          }
         }
       }
     }

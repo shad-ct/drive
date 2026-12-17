@@ -13,9 +13,15 @@ import {
   getRoadStyleAtKm,
   getWorldSeed,
 } from './biomes';
+import {
+  type HighwaySample,
+  getHighwayPoint,
+  getSplitState,
+} from './RoadCurve';
 import { hashChunkSeed, mulberry32 } from './rng';
 
 export const ROAD_HALF_WIDTH = 7.0;
+export const SPLIT_ROAD_HALF_WIDTH = 4.6;
 export const LANE_MAX_X = 5.4;
 export const CHUNK_LENGTH = 20; // meters
 export const CHUNK_KM = CHUNK_LENGTH / 1000; // 0.02 km
@@ -37,16 +43,34 @@ function sampleTerrainHeight(
   side: -1 | 1,
   profile: TerrainProfile
 ): number {
-  if (distFromRoadEdge <= 2.2) return 0;
+  if (distFromRoadEdge <= 1.6) return 0;
+
+  if (profile === 'beach_cliff') {
+    if (side < 0) {
+      // Dramatic coastal cliffs rising on the left (-X)
+      const ramp = THREE.MathUtils.clamp((distFromRoadEdge - 1.6) / 7, 0, 1);
+      const crag =
+        Math.sin(worldMetersZ * 0.045) * 1.6 +
+        Math.cos(distFromRoadEdge * 0.35) * 0.8 +
+        Math.sin(worldMetersZ * 0.11 + distFromRoadEdge * 0.2) * 0.7;
+      return (4.5 + Math.max(0, crag * 2.2)) * ramp;
+    }
+    // Golden beach sloping gently down into ocean surf on the right (+X)
+    if (distFromRoadEdge < 9.0) {
+      return -0.04 * (distFromRoadEdge - 1.6);
+    }
+    return -0.42;
+  }
+
   if (profile === 'coastal' && side > 0 && distFromRoadEdge > 6.5) {
     return -0.35;
   }
   if (profile === 'circuit') {
     const ramp = THREE.MathUtils.clamp((distFromRoadEdge - 10) / 14, 0, 1);
-    return ramp * 1.4; // flat infield for grandstands, gentle outer berm
+    return ramp * 1.4;
   }
 
-  const ramp = THREE.MathUtils.clamp((distFromRoadEdge - 2.2) / 14, 0, 1);
+  const ramp = THREE.MathUtils.clamp((distFromRoadEdge - 1.8) / 14, 0, 1);
   const w1 = Math.sin(worldMetersZ * 0.032 + side * 1.4);
   const w2 = Math.cos(worldMetersZ * 0.078 - distFromRoadEdge * 0.09);
   const w3 = Math.sin(worldMetersZ * 0.014 + distFromRoadEdge * 0.05 + side * 2.1);
@@ -55,7 +79,6 @@ function sampleTerrainHeight(
   if (profile === 'alpine') {
     raw *= 1.45;
   } else if (profile === 'canyon') {
-    // Stepped mesa / canyon walls
     raw = raw > 2.4 ? 4.8 : raw * 0.45;
   }
   return raw * ramp * ramp;
@@ -72,75 +95,63 @@ function pickZoneTheme(chunkIndex: number): ZoneTheme {
   return 'ridge';
 }
 
-export interface RoadHazard {
-  km: number;
-  lane: number;
-  radiusX: number;
-}
+const ROAD_SEG_Z = 6;
+const TERRAIN_WIDTH = 44;
+const TERRAIN_SEG_X = 8;
+const TERRAIN_SEG_Z = 6;
 
 interface PooledChunk {
   group: THREE.Group;
   propsGroup: THREE.Group;
   roadDecorGroup: THREE.Group;
-  roadMesh: THREE.Mesh<THREE.BoxGeometry, THREE.MeshStandardMaterial>;
-  leftTerrain: THREE.Mesh<THREE.PlaneGeometry, THREE.MeshStandardMaterial>;
-  rightTerrain: THREE.Mesh<THREE.PlaneGeometry, THREE.MeshStandardMaterial>;
-  shoulderLeft: THREE.Mesh<THREE.BoxGeometry, THREE.MeshStandardMaterial>;
-  shoulderRight: THREE.Mesh<THREE.BoxGeometry, THREE.MeshStandardMaterial>;
-  waterStrip: THREE.Mesh<THREE.PlaneGeometry, THREE.MeshStandardMaterial>;
-  hazards: RoadHazard[];
+  roadMeshMain: THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>;
+  roadMeshLeft: THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>;
+  roadMeshRight: THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>;
+  medianMesh: THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>;
+  leftTerrain: THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>;
+  rightTerrain: THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>;
+  waterStrip: THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>;
+  foamStrip: THREE.Mesh<THREE.BufferGeometry, THREE.MeshBasicMaterial>;
   assignedIndex: number;
   assignedSeed: number;
   generation: number;
 }
 
-const TERRAIN_WIDTH = 44;
-const TERRAIN_SEG_X = 8;
-const TERRAIN_SEG_Z = 5;
+function createRibbonGeo(segX: number, segZ: number, withColors = false): THREE.BufferGeometry {
+  const geo = new THREE.PlaneGeometry(1, 1, segX, segZ);
+  geo.rotateX(-Math.PI / 2);
+  if (withColors) {
+    const count = geo.attributes.position.count;
+    geo.setAttribute('color', new THREE.BufferAttribute(new Float32Array(count * 3), 3));
+  }
+  return geo;
+}
 
 export class HighwayWorld {
   public readonly group = new THREE.Group();
   private readonly chunks: PooledChunk[] = [];
 
-  private readonly roadGeo = new THREE.BoxGeometry(ROAD_HALF_WIDTH * 2, 0.2, CHUNK_LENGTH);
-  private readonly shoulderGeo = new THREE.BoxGeometry(1.1, 0.28, CHUNK_LENGTH);
-  private readonly waterGeo = new THREE.PlaneGeometry(38, CHUNK_LENGTH);
-  private readonly dashGeo = new THREE.PlaneGeometry(0.22, 4.4);
-  private readonly solidCenterGeo = new THREE.PlaneGeometry(0.18, CHUNK_LENGTH);
-  private readonly edgeLineGeo = new THREE.PlaneGeometry(0.24, CHUNK_LENGTH);
-  private readonly plankSeamGeo = new THREE.PlaneGeometry(ROAD_HALF_WIDTH * 2 - 0.6, 0.16);
-  private readonly railPostGeo = new THREE.BoxGeometry(0.24, 0.85, 0.24);
-  private readonly railBarGeo = new THREE.BoxGeometry(0.14, 0.16, CHUNK_LENGTH);
+  private readonly dashGeo = new THREE.PlaneGeometry(0.22, 2.8);
+  private readonly markerPostGeo = new THREE.BoxGeometry(0.22, 0.85, 0.22);
 
   private readonly dashMat = new THREE.MeshBasicMaterial({ color: 0xf8fafc });
   private readonly centerLineMat = new THREE.MeshBasicMaterial({ color: 0xfacc15 });
-  private readonly edgeLineMat = new THREE.MeshBasicMaterial({ color: 0xe2e8f0 });
   private readonly neonEdgeMat = new THREE.MeshBasicMaterial({ color: 0x22d3ee });
   private readonly neonCenterMat = new THREE.MeshBasicMaterial({ color: 0xe879f9 });
-  private readonly plankSeamMat = new THREE.MeshBasicMaterial({ color: 0x3b2a1e });
-  private readonly cobbleSeamMat = new THREE.MeshBasicMaterial({ color: 0x57534e });
   private readonly woodRailMat = new THREE.MeshStandardMaterial({
     color: 0x92400e,
     roughness: 0.85,
   });
   private readonly snowPoleMat = new THREE.MeshBasicMaterial({ color: 0xf97316 });
-  private readonly stoneWallMat = new THREE.MeshStandardMaterial({
-    color: 0x94a3b8,
-    roughness: 0.9,
-  });
   private readonly desertPostMat = new THREE.MeshBasicMaterial({ color: 0xfef08a });
   private readonly curbRedMat = new THREE.MeshBasicMaterial({ color: 0xef4444 });
   private readonly curbWhiteMat = new THREE.MeshBasicMaterial({ color: 0xf8fafc });
-  private readonly curbBlockGeo = new THREE.BoxGeometry(0.6, 0.16, 2.5);
+  private readonly curbBlockGeo = new THREE.BoxGeometry(0.55, 0.16, 2.4);
 
   private wetRoadFactor = 0;
 
   constructor() {
-    this.waterGeo.rotateX(-Math.PI / 2);
     this.dashGeo.rotateX(-Math.PI / 2);
-    this.solidCenterGeo.rotateX(-Math.PI / 2);
-    this.edgeLineGeo.rotateX(-Math.PI / 2);
-    this.plankSeamGeo.rotateX(-Math.PI / 2);
 
     for (let i = 0; i < TOTAL_CHUNKS; i++) {
       const chunk = this.createChunk();
@@ -164,23 +175,13 @@ export class HighwayWorld {
   public setWetRoad(wetFactor: number): void {
     this.wetRoadFactor = wetFactor;
     for (const c of this.chunks) {
-      c.roadMesh.material.roughness = THREE.MathUtils.lerp(0.88, 0.24, wetFactor);
-      c.roadMesh.material.metalness = THREE.MathUtils.lerp(0.05, 0.28, wetFactor);
+      const r = THREE.MathUtils.lerp(0.88, 0.24, wetFactor);
+      const m = THREE.MathUtils.lerp(0.05, 0.28, wetFactor);
+      c.roadMeshMain.material.roughness = r;
+      c.roadMeshMain.material.metalness = m;
+      c.roadMeshLeft.material.roughness = r;
+      c.roadMeshRight.material.roughness = r;
     }
-  }
-
-  private createTerrainGeometry(): THREE.PlaneGeometry {
-    const geo = new THREE.PlaneGeometry(
-      TERRAIN_WIDTH,
-      CHUNK_LENGTH,
-      TERRAIN_SEG_X,
-      TERRAIN_SEG_Z
-    );
-    geo.rotateX(-Math.PI / 2);
-    const count = geo.attributes.position.count;
-    const colors = new Float32Array(count * 3);
-    geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
-    return geo;
   }
 
   private createChunk(): PooledChunk {
@@ -189,15 +190,32 @@ export class HighwayWorld {
     const roadDecorGroup = new THREE.Group();
     group.add(propsGroup, roadDecorGroup);
 
-    const roadMat = new THREE.MeshStandardMaterial({
-      color: 0x1e293b,
-      roughness: 0.88,
-      metalness: 0.05,
+    const makeRoadMat = () =>
+      new THREE.MeshStandardMaterial({
+        color: 0x1e293b,
+        roughness: 0.88,
+        metalness: 0.05,
+      });
+
+    const roadMeshMain = new THREE.Mesh(createRibbonGeo(2, ROAD_SEG_Z), makeRoadMat());
+    roadMeshMain.receiveShadow = true;
+
+    const roadMeshLeft = new THREE.Mesh(createRibbonGeo(2, ROAD_SEG_Z), makeRoadMat());
+    roadMeshLeft.receiveShadow = true;
+    roadMeshLeft.visible = false;
+
+    const roadMeshRight = new THREE.Mesh(createRibbonGeo(2, ROAD_SEG_Z), makeRoadMat());
+    roadMeshRight.receiveShadow = true;
+    roadMeshRight.visible = false;
+
+    const medianMat = new THREE.MeshStandardMaterial({
+      color: 0x4d7c0f,
+      roughness: 0.92,
+      flatShading: true,
     });
-    const roadMesh = new THREE.Mesh(this.roadGeo, roadMat);
-    roadMesh.position.y = -0.1;
-    roadMesh.receiveShadow = true;
-    group.add(roadMesh);
+    const medianMesh = new THREE.Mesh(createRibbonGeo(2, ROAD_SEG_Z), medianMat);
+    medianMesh.receiveShadow = true;
+    medianMesh.visible = false;
 
     const terrainMatL = new THREE.MeshStandardMaterial({
       vertexColors: true,
@@ -210,221 +228,162 @@ export class HighwayWorld {
       flatShading: true,
     });
 
-    const leftTerrain = new THREE.Mesh(this.createTerrainGeometry(), terrainMatL);
-    leftTerrain.position.set(-ROAD_HALF_WIDTH - TERRAIN_WIDTH / 2, -0.02, 0);
+    const leftTerrain = new THREE.Mesh(
+      createRibbonGeo(TERRAIN_SEG_X, TERRAIN_SEG_Z, true),
+      terrainMatL
+    );
     leftTerrain.receiveShadow = true;
-    group.add(leftTerrain);
 
-    const rightTerrain = new THREE.Mesh(this.createTerrainGeometry(), terrainMatR);
-    rightTerrain.position.set(ROAD_HALF_WIDTH + TERRAIN_WIDTH / 2, -0.02, 0);
+    const rightTerrain = new THREE.Mesh(
+      createRibbonGeo(TERRAIN_SEG_X, TERRAIN_SEG_Z, true),
+      terrainMatR
+    );
     rightTerrain.receiveShadow = true;
-    group.add(rightTerrain);
-
-    const shoulderMatL = new THREE.MeshStandardMaterial({
-      color: 0x94a3b8,
-      roughness: 0.85,
-    });
-    const shoulderMatR = shoulderMatL.clone();
-
-    const shoulderLeft = new THREE.Mesh(this.shoulderGeo, shoulderMatL);
-    shoulderLeft.position.set(-ROAD_HALF_WIDTH - 0.55, 0.02, 0);
-    shoulderLeft.receiveShadow = true;
-    group.add(shoulderLeft);
-
-    const shoulderRight = new THREE.Mesh(this.shoulderGeo, shoulderMatR);
-    shoulderRight.position.set(ROAD_HALF_WIDTH + 0.55, 0.02, 0);
-    shoulderRight.receiveShadow = true;
-    group.add(shoulderRight);
 
     const waterMat = new THREE.MeshStandardMaterial({
       color: 0x0284c7,
       roughness: 0.25,
       metalness: 0.2,
     });
-    const waterStrip = new THREE.Mesh(this.waterGeo, waterMat);
-    waterStrip.position.set(ROAD_HALF_WIDTH + 28, -0.06, 0);
+    const waterStrip = new THREE.Mesh(createRibbonGeo(2, ROAD_SEG_Z), waterMat);
     waterStrip.visible = false;
     waterStrip.receiveShadow = true;
-    group.add(waterStrip);
+
+    const foamMat = new THREE.MeshBasicMaterial({
+      color: 0xe0f2fe,
+      transparent: true,
+      opacity: 0.78,
+    });
+    const foamStrip = new THREE.Mesh(createRibbonGeo(1, ROAD_SEG_Z), foamMat);
+    foamStrip.visible = false;
+
+    group.add(
+      roadMeshMain,
+      roadMeshLeft,
+      roadMeshRight,
+      medianMesh,
+      leftTerrain,
+      rightTerrain,
+      waterStrip,
+      foamStrip
+    );
 
     return {
       group,
       propsGroup,
       roadDecorGroup,
-      roadMesh,
+      roadMeshMain,
+      roadMeshLeft,
+      roadMeshRight,
+      medianMesh,
       leftTerrain,
       rightTerrain,
-      shoulderLeft,
-      shoulderRight,
       waterStrip,
-      hazards: [],
+      foamStrip,
       assignedIndex: Number.NaN,
       assignedSeed: 0,
       generation: 0,
     };
   }
 
-  private buildRoadMarkings(chunk: PooledChunk, style: RoadStyle): void {
-    while (chunk.roadDecorGroup.children.length > 0) {
-      chunk.roadDecorGroup.remove(chunk.roadDecorGroup.children[0]);
-    }
-    const g = chunk.roadDecorGroup;
+  /**
+   * Maps a normalized ribbon PlaneGeometry (x in [-0.5..0.5], z in [-0.5..0.5])
+   * onto the curved, sloped highway chunk around `origin` (chunkCenter).
+   */
+  private deformRibbon(
+    geo: THREE.BufferGeometry,
+    chunkStartKm: number,
+    origin: HighwaySample,
+    getRowSpan: (rowKm: number) => { centerLat: number; halfWidth: number; yOff: number }
+  ): void {
+    const pos = geo.attributes.position as THREE.BufferAttribute;
+    // PlaneGeometry after rotateX(-PI/2): original X in [-0.5..0.5], Z in [-0.5..0.5]
+    // Wait: we only deform normalized coordinates, so compute grid u, v from index!
+    const segX = (geo as THREE.PlaneGeometry).parameters.widthSegments;
+    const segZ = (geo as THREE.PlaneGeometry).parameters.heightSegments;
+    const cols = segX + 1;
 
-    if (style === 'highway') {
-      chunk.roadMesh.material.color.setHex(0x1f2937);
-      for (const x of [-ROAD_HALF_WIDTH + 0.35, ROAD_HALF_WIDTH - 0.35]) {
-        const edge = new THREE.Mesh(this.edgeLineGeo, this.edgeLineMat);
-        edge.position.set(x, 0.012, 0);
-        g.add(edge);
-      }
-      for (const zOff of [-5, 5]) {
-        const cDash = new THREE.Mesh(this.dashGeo, this.centerLineMat);
-        cDash.position.set(0, 0.014, zOff);
-        g.add(cDash);
-        for (const lx of [-ROAD_HALF_WIDTH * 0.5, ROAD_HALF_WIDTH * 0.5]) {
-          const lDash = new THREE.Mesh(this.dashGeo, this.dashMat);
-          lDash.position.set(lx, 0.014, zOff);
-          g.add(lDash);
-        }
-      }
-    } else if (style === 'scenic_two_lane') {
-      chunk.roadMesh.material.color.setHex(0x374151);
-      // Double yellow center line, no outer lane dashes
-      for (const cx of [-0.18, 0.18]) {
-        const line = new THREE.Mesh(this.solidCenterGeo, this.centerLineMat);
-        line.position.set(cx, 0.014, 0);
-        g.add(line);
-      }
-      for (const x of [-ROAD_HALF_WIDTH + 0.4, ROAD_HALF_WIDTH - 0.4]) {
-        const edge = new THREE.Mesh(this.edgeLineGeo, this.edgeLineMat);
-        edge.position.set(x, 0.012, 0);
-        g.add(edge);
-      }
-    } else if (style === 'snowy_pass') {
-      chunk.roadMesh.material.color.setHex(0x334155);
-      for (const zOff of [-5, 5]) {
-        const cDash = new THREE.Mesh(this.dashGeo, this.centerLineMat);
-        cDash.position.set(0, 0.014, zOff);
-        g.add(cDash);
-      }
-      // Alpine orange snow markers along both shoulders
-      for (const sx of [-ROAD_HALF_WIDTH - 0.45, ROAD_HALF_WIDTH + 0.45]) {
-        for (const sz of [-6, 4]) {
-          const pole = new THREE.Mesh(this.railPostGeo, this.snowPoleMat);
-          pole.position.set(sx, 0.45, sz);
-          g.add(pole);
-        }
-      }
-    } else if (style === 'coastal_boardwalk') {
-      chunk.roadMesh.material.color.setHex(0x7c5434);
-      for (let z = -8; z <= 8; z += 2.6) {
-        const seam = new THREE.Mesh(this.plankSeamGeo, this.plankSeamMat);
-        seam.position.set(0, 0.012, z);
-        g.add(seam);
-      }
-      // Wooden bridge guardrails
-      for (const sx of [-ROAD_HALF_WIDTH - 0.35, ROAD_HALF_WIDTH + 0.35]) {
-        const rail = new THREE.Mesh(this.railBarGeo, this.woodRailMat);
-        rail.position.set(sx, 0.55, 0);
-        g.add(rail);
-        for (const sz of [-7, 0, 7]) {
-          const post = new THREE.Mesh(this.railPostGeo, this.woodRailMat);
-          post.position.set(sx, 0.42, sz);
-          g.add(post);
-        }
-      }
-    } else if (style === 'cobblestone') {
-      chunk.roadMesh.material.color.setHex(0x4b4744);
-      for (let z = -8; z <= 8; z += 3.2) {
-        const seam = new THREE.Mesh(this.plankSeamGeo, this.cobbleSeamMat);
-        seam.position.set(0, 0.012, z);
-        g.add(seam);
-      }
-      for (const sx of [-ROAD_HALF_WIDTH - 0.45, ROAD_HALF_WIDTH + 0.45]) {
-        const wall = new THREE.Mesh(this.railBarGeo, this.stoneWallMat);
-        wall.scale.set(2.2, 2.5, 1);
-        wall.position.set(sx, 0.25, 0);
-        g.add(wall);
-      }
-    } else if (style === 'synth_neon') {
-      chunk.roadMesh.material.color.setHex(0x090d1a);
-      for (const x of [-ROAD_HALF_WIDTH + 0.35, ROAD_HALF_WIDTH - 0.35]) {
-        const edge = new THREE.Mesh(this.edgeLineGeo, this.neonEdgeMat);
-        edge.position.set(x, 0.014, 0);
-        g.add(edge);
-      }
-      for (const zOff of [-6, 0, 6]) {
-        const cDash = new THREE.Mesh(this.dashGeo, this.neonCenterMat);
-        cDash.scale.set(1, 0.7, 1);
-        cDash.position.set(0, 0.014, zOff);
-        g.add(cDash);
-      }
-    } else if (style === 'desert_canyon') {
-      chunk.roadMesh.material.color.setHex(0x52392c);
-      for (const zOff of [-5, 5]) {
-        const cDash = new THREE.Mesh(this.dashGeo, this.centerLineMat);
-        cDash.position.set(0, 0.014, zOff);
-        g.add(cDash);
-      }
-      for (const sx of [-ROAD_HALF_WIDTH - 0.45, ROAD_HALF_WIDTH + 0.45]) {
-        for (const sz of [-5, 5]) {
-          const post = new THREE.Mesh(this.railPostGeo, this.desertPostMat);
-          post.scale.set(0.7, 0.8, 0.7);
-          post.position.set(sx, 0.35, sz);
-          g.add(post);
-        }
-      }
-    } else if (style === 'race_circuit') {
-      chunk.roadMesh.material.color.setHex(0x1e293b);
-      for (const zOff of [-5, 5]) {
-        const cDash = new THREE.Mesh(this.dashGeo, this.dashMat);
-        cDash.position.set(0, 0.014, zOff);
-        g.add(cDash);
-      }
-      // Red & white alternating FIA racing curbs on both edges
-      for (let i = 0; i < 8; i++) {
-        const z = -8.75 + i * 2.5;
-        const mat = i % 2 === 0 ? this.curbRedMat : this.curbWhiteMat;
-        for (const sx of [-ROAD_HALF_WIDTH + 0.3, ROAD_HALF_WIDTH - 0.3]) {
-          const curb = new THREE.Mesh(this.curbBlockGeo, mat);
-          curb.position.set(sx, 0.02, z);
-          g.add(curb);
-        }
+    for (let iz = 0; iz <= segZ; iz++) {
+      // iz = 0 -> back of chunk? PlaneGeometry rows go top (+Y before rotate -> -Z after rotate!) to bottom (+Z)
+      const v = iz / segZ; // 0 (far/forward edge: +CHUNK_KM) .. 1 (near/back edge: 0)
+      const rowKm = chunkStartKm + (1 - v) * CHUNK_KM;
+      const pt = getHighwayPoint(rowKm);
+      const { centerLat, halfWidth, yOff } = getRowSpan(rowKm);
+
+      const ds = pt.s - origin.s;
+      const cx = pt.x - origin.x;
+      const cy = pt.y - origin.y + yOff;
+      const cz = -ds;
+
+      for (let ix = 0; ix <= segX; ix++) {
+        const u = ix / segX - 0.5; // -0.5 .. +0.5
+        const lat = centerLat + u * 2 * halfWidth;
+        const idx = iz * cols + ix;
+        pos.setXYZ(idx, cx + pt.nx * lat, cy, cz + pt.nz * lat);
       }
     }
+    pos.needsUpdate = true;
+    geo.computeVertexNormals();
   }
 
-  private sculptTerrainSide(
-    mesh: THREE.Mesh<THREE.PlaneGeometry, THREE.MeshStandardMaterial>,
-    chunkIndex: number,
+  private deformTerrainSide(
+    mesh: THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>,
+    chunkStartKm: number,
+    origin: HighwaySample,
     side: -1 | 1,
     baseColor: THREE.Color,
     peakColor: THREE.Color,
     profile: TerrainProfile
   ): void {
-    const pos = mesh.geometry.attributes.position as THREE.BufferAttribute;
-    const col = mesh.geometry.attributes.color as THREE.BufferAttribute;
-    const chunkStartMeters = chunkIndex * CHUNK_LENGTH;
+    const geo = mesh.geometry;
+    const pos = geo.attributes.position as THREE.BufferAttribute;
+    const col = geo.attributes.color as THREE.BufferAttribute;
+    const segX = TERRAIN_SEG_X;
+    const segZ = TERRAIN_SEG_Z;
+    const cols = segX + 1;
     const tempCol = new THREE.Color();
+    const cliffRockColor = new THREE.Color(0x64748b);
 
-    for (let i = 0; i < pos.count; i++) {
-      const localX = pos.getX(i);
-      const localZ = pos.getZ(i);
-      const distFromRoadEdge =
-        side < 0 ? TERRAIN_WIDTH / 2 - localX : TERRAIN_WIDTH / 2 + localX;
-      const worldMetersZ = chunkStartMeters + (CHUNK_LENGTH / 2 - localZ);
+    for (let iz = 0; iz <= segZ; iz++) {
+      const v = iz / segZ;
+      const rowKm = chunkStartKm + (1 - v) * CHUNK_KM;
+      const pt = getHighwayPoint(rowKm);
+      const split = getSplitState(rowKm);
+      const roadEdge =
+        split.splitGap > 0.02
+          ? split.splitOffset + SPLIT_ROAD_HALF_WIDTH
+          : ROAD_HALF_WIDTH;
 
-      const h = sampleTerrainHeight(distFromRoadEdge, worldMetersZ, side, profile);
-      pos.setY(i, h);
+      const ds = pt.s - origin.s;
+      const cx = pt.x - origin.x;
+      const cy = pt.y - origin.y;
+      const cz = -ds;
 
-      const heightT = THREE.MathUtils.clamp(h / 5.5, 0, 1);
-      tempCol.copy(baseColor).lerp(peakColor, heightT);
-      col.setXYZ(i, tempCol.r, tempCol.g, tempCol.b);
+      for (let ix = 0; ix <= segX; ix++) {
+        // uFrac from 0 (inner edge at roadEdge) to 1 (outer edge at roadEdge + TERRAIN_WIDTH)
+        const uNorm = ix / segX;
+        const distFromEdge =
+          side < 0 ? (1 - uNorm) * TERRAIN_WIDTH : uNorm * TERRAIN_WIDTH;
+        const lat = side * (roadEdge + distFromEdge);
+
+        const h = sampleTerrainHeight(distFromEdge, pt.s, side, profile);
+        const idx = iz * cols + ix;
+        pos.setXYZ(idx, cx + pt.nx * lat, cy + h - 0.03, cz + pt.nz * lat);
+
+        if (profile === 'beach_cliff' && side < 0) {
+          const cliffT = THREE.MathUtils.clamp(h / 9, 0, 1);
+          tempCol.copy(cliffRockColor).lerp(peakColor, cliffT * 0.7);
+        } else {
+          const heightT = THREE.MathUtils.clamp(h / 5.5, 0, 1);
+          tempCol.copy(baseColor).lerp(peakColor, heightT);
+        }
+        col.setXYZ(idx, tempCol.r, tempCol.g, tempCol.b);
+      }
     }
 
     pos.needsUpdate = true;
     col.needsUpdate = true;
-    mesh.geometry.computeVertexNormals();
+    geo.computeVertexNormals();
   }
 
   public update(playerKm: number): void {
@@ -457,122 +416,316 @@ export class HighwayWorld {
       this.populateChunk(chunk, idx, seed);
     }
 
+    // Floating-origin + curve tangent alignment
+    const origin = getHighwayPoint(playerKm);
+    this.group.rotation.y = origin.theta;
+
     for (const chunk of this.chunks) {
-      const chunkCenterKm = (chunk.assignedIndex + 0.5) * CHUNK_KM;
-      chunk.group.position.z = kmToWorldZ(chunkCenterKm, playerKm);
+      const ckKm = (chunk.assignedIndex + 0.5) * CHUNK_KM;
+      const ckPt = getHighwayPoint(ckKm);
+      chunk.group.position.set(
+        ckPt.x - origin.x,
+        ckPt.y - origin.y,
+        -(ckPt.s - origin.s)
+      );
     }
   }
 
-  public getNearbyHazards(playerKm: number): RoadHazard[] {
-    const out: RoadHazard[] = [];
-    for (const c of this.chunks) {
-      for (const h of c.hazards) {
-        if (Math.abs(h.km - playerKm) < 0.03) {
-          out.push(h);
+  private buildRoadDecor(
+    chunk: PooledChunk,
+    chunkStartKm: number,
+    origin: HighwaySample,
+    style: RoadStyle,
+    hasSplit: boolean
+  ): void {
+    while (chunk.roadDecorGroup.children.length > 0) {
+      chunk.roadDecorGroup.remove(chunk.roadDecorGroup.children[0]);
+    }
+    const g = chunk.roadDecorGroup;
+
+    // Sample 4 longitudinal steps across the 20m chunk for dashes, curbs, and posts
+    for (let step = 0; step < 4; step++) {
+      const km = chunkStartKm + ((step + 0.5) / 4) * CHUNK_KM;
+      const pt = getHighwayPoint(km);
+      const split = getSplitState(km);
+      const cx = pt.x - origin.x;
+      const cy = pt.y - origin.y;
+      const cz = -(pt.s - origin.s);
+
+      const addMark = (lat: number, mesh: THREE.Object3D, yAdd = 0.025) => {
+        mesh.position.set(cx + pt.nx * lat, cy + yAdd, cz + pt.nz * lat);
+        mesh.rotation.set(pt.pitch, -pt.theta, 0, 'YXZ');
+        g.add(mesh);
+      };
+
+      const branches =
+        hasSplit && split.splitGap > 0.02
+          ? [
+              { center: -split.splitOffset, halfW: SPLIT_ROAD_HALF_WIDTH },
+              { center: split.splitOffset, halfW: SPLIT_ROAD_HALF_WIDTH },
+            ]
+          : [{ center: 0, halfW: ROAD_HALF_WIDTH }];
+
+      for (const br of branches) {
+        if (style === 'highway' || style === 'scenic_two_lane') {
+          const mat = style === 'highway' ? this.centerLineMat : this.centerLineMat;
+          addMark(br.center, new THREE.Mesh(this.dashGeo, mat));
+          if (!hasSplit && style === 'highway') {
+            addMark(-br.halfW * 0.5, new THREE.Mesh(this.dashGeo, this.dashMat));
+            addMark(br.halfW * 0.5, new THREE.Mesh(this.dashGeo, this.dashMat));
+          }
+        } else if (style === 'snowy_pass') {
+          addMark(br.center, new THREE.Mesh(this.dashGeo, this.centerLineMat));
+          if (step % 2 === 0) {
+            addMark(
+              br.center - br.halfW - 0.35,
+              new THREE.Mesh(this.markerPostGeo, this.snowPoleMat),
+              0.45
+            );
+            addMark(
+              br.center + br.halfW + 0.35,
+              new THREE.Mesh(this.markerPostGeo, this.snowPoleMat),
+              0.45
+            );
+          }
+        } else if (style === 'coastal_boardwalk') {
+          if (step % 2 === 0) {
+            addMark(
+              br.center - br.halfW - 0.3,
+              new THREE.Mesh(this.markerPostGeo, this.woodRailMat),
+              0.42
+            );
+            addMark(
+              br.center + br.halfW + 0.3,
+              new THREE.Mesh(this.markerPostGeo, this.woodRailMat),
+              0.42
+            );
+          }
+        } else if (style === 'synth_neon') {
+          addMark(br.center, new THREE.Mesh(this.dashGeo, this.neonCenterMat));
+          addMark(br.center - br.halfW + 0.3, new THREE.Mesh(this.dashGeo, this.neonEdgeMat));
+          addMark(br.center + br.halfW - 0.3, new THREE.Mesh(this.dashGeo, this.neonEdgeMat));
+        } else if (style === 'desert_canyon') {
+          addMark(br.center, new THREE.Mesh(this.dashGeo, this.centerLineMat));
+          if (step % 2 === 0) {
+            addMark(
+              br.center - br.halfW - 0.4,
+              new THREE.Mesh(this.markerPostGeo, this.desertPostMat),
+              0.38
+            );
+            addMark(
+              br.center + br.halfW + 0.4,
+              new THREE.Mesh(this.markerPostGeo, this.desertPostMat),
+              0.38
+            );
+          }
+        } else if (style === 'race_circuit') {
+          addMark(br.center, new THREE.Mesh(this.dashGeo, this.dashMat));
+          const mat = step % 2 === 0 ? this.curbRedMat : this.curbWhiteMat;
+          addMark(br.center - br.halfW + 0.3, new THREE.Mesh(this.curbBlockGeo, mat), 0.04);
+          addMark(br.center + br.halfW - 0.3, new THREE.Mesh(this.curbBlockGeo, mat), 0.04);
         }
       }
     }
-    return out;
   }
 
   private populateChunk(chunk: PooledChunk, chunkIndex: number, worldSeed: number): void {
     chunk.assignedIndex = chunkIndex;
     chunk.assignedSeed = worldSeed;
     chunk.generation += 1;
-    chunk.hazards = [];
     const gen = chunk.generation;
 
     while (chunk.propsGroup.children.length > 0) {
       chunk.propsGroup.remove(chunk.propsGroup.children[0]);
     }
 
-    const chunkKm = Math.max(0, (chunkIndex + 0.5) * CHUNK_KM);
+    const chunkStartKm = Math.max(0, chunkIndex * CHUNK_KM);
+    const chunkKm = chunkStartKm + 0.5 * CHUNK_KM;
+    const origin = getHighwayPoint(chunkKm);
     const atmo = computeBlendedAtmosphere(chunkKm);
     const { primary, next, blendFactor } = getBiomeSampleAtKm(chunkKm);
     const roadStyle = getRoadStyleAtKm(chunkKm);
 
-    this.buildRoadMarkings(chunk, roadStyle);
-    chunk.roadMesh.material.roughness = THREE.MathUtils.lerp(0.88, 0.24, this.wetRoadFactor);
-    chunk.shoulderLeft.material.color.copy(atmo.shoulderColor);
-    chunk.shoulderRight.material.color.copy(atmo.shoulderColor);
+    const splitStart = getSplitState(chunkStartKm);
+    const splitMid = getSplitState(chunkKm);
+    const splitEnd = getSplitState(chunkStartKm + CHUNK_KM);
+    const hasSplit =
+      splitStart.splitGap > 0.02 || splitMid.splitGap > 0.02 || splitEnd.splitGap > 0.02;
 
-    const isCoastal = Boolean(primary.waterSide || (blendFactor > 0.35 && next.waterSide));
-    chunk.waterStrip.visible = isCoastal;
+    const roadColors: Record<RoadStyle, number> = {
+      highway: 0x1f2937,
+      scenic_two_lane: 0x374151,
+      snowy_pass: 0x334155,
+      coastal_boardwalk: 0x7c5434,
+      cobblestone: 0x4b4744,
+      synth_neon: 0x090d1a,
+      desert_canyon: 0x52392c,
+      race_circuit: 0x1e293b,
+    };
+    const roadHex = roadColors[roadStyle];
+    const roadRoughness = THREE.MathUtils.lerp(0.88, 0.24, this.wetRoadFactor);
+    const roadMetalness = THREE.MathUtils.lerp(0.05, 0.28, this.wetRoadFactor);
+    chunk.roadMeshMain.material.roughness = roadRoughness;
+    chunk.roadMeshMain.material.metalness = roadMetalness;
+    chunk.roadMeshLeft.material.roughness = roadRoughness;
+    chunk.roadMeshLeft.material.metalness = roadMetalness;
+    chunk.roadMeshRight.material.roughness = roadRoughness;
+    chunk.roadMeshRight.material.metalness = roadMetalness;
+
+    if (!hasSplit) {
+      chunk.roadMeshMain.visible = true;
+      chunk.roadMeshLeft.visible = false;
+      chunk.roadMeshRight.visible = false;
+      chunk.medianMesh.visible = false;
+      chunk.roadMeshMain.material.color.setHex(roadHex);
+      this.deformRibbon(chunk.roadMeshMain.geometry, chunkStartKm, origin, () => ({
+        centerLat: 0,
+        halfWidth: ROAD_HALF_WIDTH,
+        yOff: 0,
+      }));
+    } else {
+      chunk.roadMeshMain.visible = false;
+      chunk.roadMeshLeft.visible = true;
+      chunk.roadMeshRight.visible = true;
+      chunk.roadMeshLeft.material.color.setHex(roadHex);
+      chunk.roadMeshRight.material.color.setHex(roadHex);
+
+      this.deformRibbon(chunk.roadMeshLeft.geometry, chunkStartKm, origin, (km) => {
+        const sp = getSplitState(km);
+        return { centerLat: -sp.splitOffset, halfWidth: SPLIT_ROAD_HALF_WIDTH, yOff: 0 };
+      });
+      this.deformRibbon(chunk.roadMeshRight.geometry, chunkStartKm, origin, (km) => {
+        const sp = getSplitState(km);
+        return { centerLat: sp.splitOffset, halfWidth: SPLIT_ROAD_HALF_WIDTH, yOff: 0 };
+      });
+
+      const showMedian = splitMid.splitOffset > SPLIT_ROAD_HALF_WIDTH + 0.4;
+      chunk.medianMesh.visible = showMedian;
+      if (showMedian) {
+        chunk.medianMesh.material.color.copy(atmo.groundColor);
+        this.deformRibbon(chunk.medianMesh.geometry, chunkStartKm, origin, (km) => {
+          const sp = getSplitState(km);
+          const medHalf = Math.max(0.2, sp.splitOffset - SPLIT_ROAD_HALF_WIDTH);
+          return { centerLat: 0, halfWidth: medHalf, yOff: 0.08 };
+        });
+      }
+    }
+
+    this.buildRoadDecor(chunk, chunkStartKm, origin, roadStyle, hasSplit);
+
     const terrainProfile = primary.terrainProfile;
+    const isCoastal = Boolean(primary.waterSide || (blendFactor > 0.35 && next.waterSide));
 
-    this.sculptTerrainSide(
+    this.deformTerrainSide(
       chunk.leftTerrain,
-      chunkIndex,
+      chunkStartKm,
+      origin,
       -1,
       atmo.groundColor,
       atmo.hillPeakColor,
       terrainProfile
     );
-    this.sculptTerrainSide(
+    this.deformTerrainSide(
       chunk.rightTerrain,
-      chunkIndex,
+      chunkStartKm,
+      origin,
       1,
       atmo.groundColor,
       atmo.hillPeakColor,
       terrainProfile
     );
 
-    const rng = mulberry32(hashChunkSeed(chunkIndex, worldSeed ^ 0x101));
-    const zone = pickZoneTheme(chunkIndex);
-
-    // Overhead racing gantries on speedway / race_circuit stretches
-    if (roadStyle === 'race_circuit' && Math.abs(chunkIndex) % 4 === 0) {
-      this.spawnChunkProp(chunk, gen, ROAD_PROP_MANIFEST.overheadLights, {
-        x: 0,
-        z: 0,
-        rotY: 0,
-        scale: 1.55,
+    chunk.waterStrip.visible = isCoastal;
+    chunk.foamStrip.visible = terrainProfile === 'beach_cliff';
+    if (isCoastal) {
+      this.deformRibbon(chunk.waterStrip.geometry, chunkStartKm, origin, (km) => {
+        const sp = getSplitState(km);
+        const edge =
+          sp.splitGap > 0.02
+            ? sp.splitOffset + SPLIT_ROAD_HALF_WIDTH
+            : ROAD_HALF_WIDTH;
+        return { centerLat: edge + 28, halfWidth: 20, yOff: -0.15 };
+      });
+    }
+    if (terrainProfile === 'beach_cliff') {
+      this.deformRibbon(chunk.foamStrip.geometry, chunkStartKm, origin, (km) => {
+        const sp = getSplitState(km);
+        const edge =
+          sp.splitGap > 0.02
+            ? sp.splitOffset + SPLIT_ROAD_HALF_WIDTH
+            : ROAD_HALF_WIDTH;
+        return { centerLat: edge + 8.6, halfWidth: 0.9, yOff: -0.1 };
       });
     }
 
-    // Streetlights on highway/suburban/synth stretches
-    if (
+    const rng = mulberry32(hashChunkSeed(chunkIndex, worldSeed ^ 0x101));
+    const zone = pickZoneTheme(chunkIndex);
+
+    // Helper to place props strictly aligned to the road curve + terrain height
+    const placeAlongRoad = (
+      entry: PropManifestEntry,
+      km: number,
+      lat: number,
+      yOffset: number,
+      rotY: number,
+      scale: number
+    ) => {
+      const pt = getHighwayPoint(km);
+      const x = pt.x - origin.x + pt.nx * lat;
+      const y = pt.y - origin.y + yOffset;
+      const z = -(pt.s - origin.s) + pt.nz * lat;
+      this.spawnChunkProp(chunk, gen, entry, {
+        x,
+        y,
+        z,
+        rotY: rotY - pt.theta,
+        scale,
+      });
+    };
+
+    // Streetlights or racing gantries
+    if (roadStyle === 'race_circuit' && Math.abs(chunkIndex) % 4 === 0 && !hasSplit) {
+      placeAlongRoad(ROAD_PROP_MANIFEST.overheadLights, chunkKm, 0, 0, 0, 1.55);
+    } else if (
       (roadStyle === 'highway' || roadStyle === 'synth_neon' || primary.id === 'suburban') &&
       Math.abs(chunkIndex) % 2 === 0
     ) {
       const side = Math.abs(chunkIndex) % 4 === 0 ? -1 : 1;
-      this.spawnChunkProp(chunk, gen, ROAD_PROP_MANIFEST.lightPostModern, {
-        x: side * (ROAD_HALF_WIDTH + 1.35),
-        z: 0,
-        rotY: side < 0 ? Math.PI / 2 : -Math.PI / 2,
-        scale: 1,
-      });
+      const edge =
+        splitMid.splitGap > 0.02
+          ? splitMid.splitOffset + SPLIT_ROAD_HALF_WIDTH
+          : ROAD_HALF_WIDTH;
+      placeAlongRoad(
+        ROAD_PROP_MANIFEST.lightPostModern,
+        chunkKm,
+        side * (edge + 1.35),
+        0,
+        side < 0 ? Math.PI / 2 : -Math.PI / 2,
+        1
+      );
     }
 
     // Highway milestone billboard every 50 chunks (1.0 km)
     if (chunkIndex > 0 && chunkIndex % 50 === 0) {
-      this.spawnChunkProp(chunk, gen, ROAD_PROP_MANIFEST.billboard, {
-        x: ROAD_HALF_WIDTH + 3.0,
-        z: -4,
-        rotY: -Math.PI / 3,
-        scale: 1.15,
-      });
+      const edge =
+        splitMid.splitGap > 0.02
+          ? splitMid.splitOffset + SPLIT_ROAD_HALF_WIDTH
+          : ROAD_HALF_WIDTH;
+      placeAlongRoad(ROAD_PROP_MANIFEST.billboard, chunkKm + 0.004, edge + 2.8, 0, -Math.PI / 3, 1.15);
     }
 
-    // Occasional roadside barrier hazard on outer shoulder
-    if (chunkIndex > 3 && rng() < 0.14) {
-      const side = rng() < 0.5 ? -1 : 1;
-      const lane = side * 0.88;
-      const barrier =
-        rng() < 0.5 ? ROAD_PROP_MANIFEST.barrierRed : ROAD_PROP_MANIFEST.barrierWhite;
-      this.spawnChunkProp(chunk, gen, barrier, {
-        x: laneToWorldX(lane),
-        z: 0,
-        rotY: 0,
-        scale: 1.15,
-      });
-      chunk.hazards.push({
-        km: chunkKm,
-        lane,
-        radiusX: 1.1,
-      });
+    // Median island trees/rocks inside 2-road splits
+    if (hasSplit && splitMid.splitOffset > SPLIT_ROAD_HALF_WIDTH + 1.6) {
+      const pool = BIOME_PROP_MANIFEST[primary.id];
+      if (pool && pool.length > 0) {
+        const entry = pool[Math.floor(rng() * pool.length)];
+        const medMax = splitMid.splitOffset - SPLIT_ROAD_HALF_WIDTH - 1.2;
+        const medLat = (rng() - 0.5) * 2 * Math.max(0.2, medMax);
+        placeAlongRoad(entry, chunkKm, medLat, 0.08, rng() * Math.PI * 2, 0.9);
+      }
     }
 
+    // Biome props along curved roadsides
     let propCount = 3;
     if (zone === 'clearing') propCount = 1 + Math.floor(rng() * 2);
     else if (zone === 'grove') propCount = 5 + Math.floor(rng() * 3);
@@ -620,16 +773,19 @@ export class HighwayWorld {
         entry = pool[Math.floor(rng() * pool.length)];
       }
 
+      const propKm = chunkStartKm + (0.1 + rng() * 0.8) * CHUNK_KM;
+      const propPt = getHighwayPoint(propKm);
+      const propSplit = getSplitState(propKm);
+      const roadEdge =
+        propSplit.splitGap > 0.02
+          ? propSplit.splitOffset + SPLIT_ROAD_HALF_WIDTH
+          : ROAD_HALF_WIDTH;
+
       const side: -1 | 1 = rng() < 0.5 ? -1 : 1;
-      const maxOffset = isCoastal && side > 0 ? 6.2 : 24;
-      const distFromEdge = 2.6 + rng() * (maxOffset - 2.6);
-      const x = side * (ROAD_HALF_WIDTH + distFromEdge);
-      const z = (rng() - 0.5) * (CHUNK_LENGTH - 3);
-      const worldMetersZ = chunkIndex * CHUNK_LENGTH + (CHUNK_LENGTH / 2 - z);
-      const terrainY = Math.max(
-        0,
-        sampleTerrainHeight(distFromEdge, worldMetersZ, side, terrainProfile) - 0.08
-      );
+      const maxOffset = isCoastal && side > 0 ? 6.5 : 22;
+      const distFromEdge = 2.4 + rng() * (maxOffset - 2.4);
+      const lat = side * (roadEdge + distFromEdge);
+      const terrainY = sampleTerrainHeight(distFromEdge, propPt.s, side, terrainProfile) - 0.1;
 
       const rotY =
         zone === 'settlement' && entry.fallbackKind === 'building'
@@ -640,26 +796,21 @@ export class HighwayWorld {
       const [sMin, sMax] = entry.scaleJitter ?? [0.95, 1.2];
       const scale = sMin + rng() * (sMax - sMin);
 
-      this.spawnChunkProp(chunk, gen, entry, {
-        x,
-        y: terrainY,
-        z,
-        rotY,
-        scale,
-      });
+      placeAlongRoad(entry, propKm, lat, terrainY, rotY, scale);
     }
 
     if (primary.id === 'surreal' && rng() < 0.55) {
       const surrealPool = BIOME_PROP_MANIFEST.surreal;
       const entry = surrealPool[Math.floor(rng() * surrealPool.length)];
       const side = rng() < 0.5 ? -1 : 1;
-      this.spawnChunkProp(chunk, gen, entry, {
-        x: side * (ROAD_HALF_WIDTH + 6 + rng() * 14),
-        y: 2.5 + rng() * 3.5,
-        z: (rng() - 0.5) * 14,
-        rotY: rng() * Math.PI * 2,
-        scale: 1.15,
-      });
+      placeAlongRoad(
+        entry,
+        chunkKm,
+        side * (ROAD_HALF_WIDTH + 6 + rng() * 14),
+        2.5 + rng() * 3.5,
+        rng() * Math.PI * 2,
+        1.15
+      );
     }
   }
 

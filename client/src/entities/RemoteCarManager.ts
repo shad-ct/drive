@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { loadVehicleModel } from '../assets/loader';
-import { kmToWorldZ, laneToWorldX } from '../world/HighwayWorld';
+import { getHighwayPoint, highwayOffsetRelative } from '../world/RoadCurve';
+import { laneToSplitLateralMeters } from './PlayerCar';
 import type { PlayerState } from '../network/NetworkClient';
 
 export interface VisibleCarAnchor {
@@ -34,9 +35,12 @@ interface RemoteCarEntity {
   bumpOffsetLane: number;
 }
 
+const UP_AXIS = new THREE.Vector3(0, 1, 0);
+
 export class RemoteCarManager {
   public readonly group = new THREE.Group();
   private readonly cars = new Map<string, RemoteCarEntity>();
+  private readonly tmpOffset = new THREE.Vector3();
 
   public syncFromServer(players: PlayerState[]): void {
     const now = performance.now();
@@ -90,6 +94,7 @@ export class RemoteCarManager {
 
   public update(dt: number, playerKm: number): void {
     const alphaPos = 1 - Math.exp(-8.5 * dt);
+    const origin = getHighwayPoint(playerKm);
 
     for (const car of this.cars.values()) {
       car.targetKm += (car.speedKmh / 3600) * dt;
@@ -104,14 +109,19 @@ export class RemoteCarManager {
       );
 
       const laneDelta = (car.currentLane - prevLane) / Math.max(dt, 0.001);
+      const latMeters = laneToSplitLateralMeters(car.currentLane, car.currentKm);
+      const pt = getHighwayPoint(car.currentKm);
+
+      highwayOffsetRelative(car.currentKm, latMeters, origin, this.tmpOffset);
+      this.tmpOffset.applyAxisAngle(UP_AXIS, origin.theta);
+      car.group.position.copy(this.tmpOffset);
+
+      car.group.rotation.set(pt.pitch, origin.theta - pt.theta, 0, 'YXZ');
       car.bodyMount.rotation.y = THREE.MathUtils.lerp(
         car.bodyMount.rotation.y,
         THREE.MathUtils.clamp(-laneDelta * 0.14, -0.25, 0.25),
         1 - Math.exp(-10 * dt)
       );
-
-      car.group.position.x = laneToWorldX(car.currentLane);
-      car.group.position.z = kmToWorldZ(car.currentKm, playerKm);
     }
   }
 
@@ -192,7 +202,7 @@ export class RemoteCarManager {
         name: car.name,
         worldPos: new THREE.Vector3(
           car.group.position.x,
-          2.25,
+          car.group.position.y + 2.25,
           car.group.position.z
         ),
       });

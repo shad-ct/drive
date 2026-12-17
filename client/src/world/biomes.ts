@@ -15,7 +15,13 @@ export type RoadStyle =
   | 'desert_canyon'
   | 'race_circuit';
 
-export type TerrainProfile = 'rolling' | 'alpine' | 'canyon' | 'coastal' | 'circuit';
+export type TerrainProfile =
+  | 'rolling'
+  | 'alpine'
+  | 'canyon'
+  | 'coastal'
+  | 'beach_cliff'
+  | 'circuit';
 
 let currentWorldSeed = Math.floor(Math.random() * 1_000_000) + 1;
 
@@ -131,6 +137,27 @@ export const BIOMES: BiomeDefinition[] = [
     hemiIntensity: 1.0,
     headlightIntensity: 1.5,
     accentHex: '#f59e0b',
+  },
+  {
+    id: 'beach',
+    name: 'Pacific Beach Cliffs',
+    subtitle: 'Ocean surf • Winding cliffside curves',
+    preferredRoads: ['scenic_two_lane', 'coastal_boardwalk', 'highway'],
+    terrainProfile: 'beach_cliff',
+    fogColor: 0x7dd3fc,
+    skyColor: 0x38bdf8,
+    groundColor: 0xfde68a,
+    hillPeakColor: 0x4d7c0f,
+    shoulderColor: 0xd6d3d1,
+    roadColor: 0x334155,
+    sunColor: 0xfffbeb,
+    sunIntensity: 1.7,
+    hemiSkyColor: 0xe0f2fe,
+    hemiGroundColor: 0xca8a04,
+    hemiIntensity: 1.05,
+    headlightIntensity: 1.5,
+    waterSide: true,
+    accentHex: '#22d3ee',
   },
   {
     id: 'suburban',
