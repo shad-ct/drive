@@ -15,13 +15,15 @@ import {
 } from './biomes';
 import {
   type HighwaySample,
+  ROAD_HALF_WIDTH,
+  SPLIT_ROAD_HALF_WIDTH,
   getHighwayPoint,
+  getOuterRoadEdgeAt,
   getSplitState,
 } from './RoadCurve';
 import { hashChunkSeed, mulberry32 } from './rng';
 
-export const ROAD_HALF_WIDTH = 7.0;
-export const SPLIT_ROAD_HALF_WIDTH = 4.6;
+export { ROAD_HALF_WIDTH, SPLIT_ROAD_HALF_WIDTH };
 export const LANE_MAX_X = 5.4;
 export const CHUNK_LENGTH = 20; // meters
 export const CHUNK_KM = CHUNK_LENGTH / 1000; // 0.02 km
@@ -166,12 +168,12 @@ export class HighwayWorld {
     roughness: 0.85,
   });
   private readonly pillarGeo = new THREE.BoxGeometry(1.4, 8.0, 1.4);
-  private readonly parapetGeo = new THREE.BoxGeometry(0.35, 0.75, 4.8);
+  private readonly parapetGeo = new THREE.BoxGeometry(0.35, 0.75, 5.25);
   private readonly hillChevronMat = new THREE.MeshBasicMaterial({ color: 0xf59e0b });
 
   // Tunnel, Subway, Underbridge, Ring Road & Hairpin geometries/materials
-  private readonly tunnelWallGeo = new THREE.BoxGeometry(0.8, 4.4, 5.0);
-  private readonly tunnelRibGeo = new THREE.BoxGeometry(15.2, 0.55, 0.75);
+  private readonly tunnelWallGeo = new THREE.BoxGeometry(0.75, 2.3, 5.35);
+  private readonly tunnelRibGeo = new THREE.BoxGeometry(15.2, 0.5, 0.75);
   private readonly tunnelLampGeo = new THREE.BoxGeometry(1.8, 0.22, 0.45);
   private readonly tunnelWallMat = new THREE.MeshStandardMaterial({
     color: 0x334155,
@@ -183,10 +185,10 @@ export class HighwayWorld {
     roughness: 0.75,
   });
   private readonly subwayStripMat = new THREE.MeshBasicMaterial({ color: 0x22d3ee });
-  private readonly subwayStripGeo = new THREE.BoxGeometry(0.14, 0.18, 4.8);
+  private readonly subwayStripGeo = new THREE.BoxGeometry(0.14, 0.18, 5.25);
   private readonly crossBridgeGeo = new THREE.BoxGeometry(36, 1.3, 4.2);
   private readonly crossBridgePierGeo = new THREE.BoxGeometry(1.5, 5.6, 2.2);
-  private readonly jerseyBarrierGeo = new THREE.BoxGeometry(0.45, 0.65, 4.8);
+  private readonly jerseyBarrierGeo = new THREE.BoxGeometry(0.45, 0.65, 5.25);
   private readonly chevronBoardGeo = new THREE.BoxGeometry(0.95, 0.7, 0.15);
   private readonly chevronMat = new THREE.MeshBasicMaterial({ color: 0xef4444 });
 
@@ -410,11 +412,7 @@ export class HighwayWorld {
       const v = iz / segZ;
       const rowKm = chunkStartKm + (1 - v) * CHUNK_KM;
       const pt = getHighwayPoint(rowKm);
-      const split = getSplitState(rowKm);
-      const roadEdge =
-        split.splitGap > 0.02
-          ? split.splitOffset + SPLIT_ROAD_HALF_WIDTH
-          : ROAD_HALF_WIDTH;
+      const roadEdge = getOuterRoadEdgeAt(rowKm);
 
       const ds = pt.s - origin.s;
       const cx = pt.x - origin.x;
@@ -541,176 +539,306 @@ export class HighwayWorld {
       const cy = pt.y - origin.y;
       const cz = -(pt.s - origin.s);
 
-      const addMark = (lat: number, mesh: THREE.Object3D, yAdd = 0.025) => {
+      // Compute exact world position + branch tangent (accounting for curves & fork angle)
+      const ptA = getHighwayPoint(km - 0.002);
+      const spA = getSplitState(km - 0.002);
+      const ptB = getHighwayPoint(km + 0.002);
+      const spB = getSplitState(km + 0.002);
+
+      const addBranchMark = (
+        brSign: -1 | 0 | 1,
+        localLat: number,
+        mesh: THREE.Object3D,
+        yAdd = 0.025
+      ) => {
+        const lat = brSign === 0 ? localLat : brSign * split.splitOffset + localLat;
+        const latA = brSign === 0 ? localLat : brSign * spA.splitOffset + localLat;
+        const latB = brSign === 0 ? localLat : brSign * spB.splitOffset + localLat;
+
+        const dx = ptB.x + ptB.nx * latB - (ptA.x + ptA.nx * latA);
+        const dy = ptB.y - ptA.y;
+        const dz = -(ptB.s - ptA.s) + (ptB.nz * latB - ptA.nz * latA);
+        const horiz = Math.max(0.001, Math.hypot(dx, dz));
+        const yaw = Math.atan2(-dx, -dz);
+        const pitch = Math.atan2(dy, horiz);
+
         mesh.position.set(cx + pt.nx * lat, cy + yAdd, cz + pt.nz * lat);
-        mesh.rotation.set(pt.pitch, -pt.theta, 0, 'YXZ');
+        mesh.rotation.set(pitch, yaw, 0, 'YXZ');
         g.add(mesh);
       };
 
-      const branches =
-        hasSplit && split.splitGap > 0.02
-          ? [
-              { center: -split.splitOffset, halfW: SPLIT_ROAD_HALF_WIDTH },
-              { center: split.splitOffset, halfW: SPLIT_ROAD_HALF_WIDTH },
-            ]
-          : [{ center: 0, halfW: ROAD_HALF_WIDTH }];
+      const isSplit = hasSplit && split.inForkZone;
+      const medianOpen = isSplit && split.splitOffset > SPLIT_ROAD_HALF_WIDTH + 0.85;
+
+      const branches: Array<{
+        sign: -1 | 0 | 1;
+        halfW: number;
+        drawLeft: boolean;
+        drawRight: boolean;
+      }> = isSplit
+        ? [
+            {
+              sign: -1,
+              halfW: SPLIT_ROAD_HALF_WIDTH,
+              drawLeft: true,
+              drawRight: medianOpen,
+            },
+            {
+              sign: 1,
+              halfW: SPLIT_ROAD_HALF_WIDTH,
+              drawLeft: medianOpen,
+              drawRight: true,
+            },
+          ]
+        : [{ sign: 0, halfW: ROAD_HALF_WIDTH, drawLeft: true, drawRight: true }];
 
       for (const br of branches) {
+        const s = br.sign;
         if (style === 'highway' || style === 'scenic_two_lane') {
-          const mat = style === 'highway' ? this.centerLineMat : this.centerLineMat;
-          addMark(br.center, new THREE.Mesh(this.dashGeo, mat));
-          if (!hasSplit && style === 'highway') {
-            addMark(-br.halfW * 0.5, new THREE.Mesh(this.dashGeo, this.dashMat));
-            addMark(br.halfW * 0.5, new THREE.Mesh(this.dashGeo, this.dashMat));
+          addBranchMark(s, 0, new THREE.Mesh(this.dashGeo, this.centerLineMat));
+          if (!isSplit && style === 'highway') {
+            addBranchMark(s, -br.halfW * 0.5, new THREE.Mesh(this.dashGeo, this.dashMat));
+            addBranchMark(s, br.halfW * 0.5, new THREE.Mesh(this.dashGeo, this.dashMat));
           }
         } else if (style === 'snowy_pass') {
-          addMark(br.center, new THREE.Mesh(this.dashGeo, this.centerLineMat));
+          addBranchMark(s, 0, new THREE.Mesh(this.dashGeo, this.centerLineMat));
           if (step % 2 === 0) {
-            addMark(
-              br.center - br.halfW - 0.35,
-              new THREE.Mesh(this.markerPostGeo, this.snowPoleMat),
-              0.45
-            );
-            addMark(
-              br.center + br.halfW + 0.35,
-              new THREE.Mesh(this.markerPostGeo, this.snowPoleMat),
-              0.45
-            );
+            if (br.drawLeft) {
+              addBranchMark(
+                s,
+                -br.halfW - 0.35,
+                new THREE.Mesh(this.markerPostGeo, this.snowPoleMat),
+                0.45
+              );
+            }
+            if (br.drawRight) {
+              addBranchMark(
+                s,
+                br.halfW + 0.35,
+                new THREE.Mesh(this.markerPostGeo, this.snowPoleMat),
+                0.45
+              );
+            }
           }
         } else if (style === 'coastal_boardwalk') {
           if (step % 2 === 0) {
-            addMark(
-              br.center - br.halfW - 0.3,
-              new THREE.Mesh(this.markerPostGeo, this.woodRailMat),
-              0.42
-            );
-            addMark(
-              br.center + br.halfW + 0.3,
-              new THREE.Mesh(this.markerPostGeo, this.woodRailMat),
-              0.42
-            );
+            if (br.drawLeft) {
+              addBranchMark(
+                s,
+                -br.halfW - 0.3,
+                new THREE.Mesh(this.markerPostGeo, this.woodRailMat),
+                0.42
+              );
+            }
+            if (br.drawRight) {
+              addBranchMark(
+                s,
+                br.halfW + 0.3,
+                new THREE.Mesh(this.markerPostGeo, this.woodRailMat),
+                0.42
+              );
+            }
           }
         } else if (style === 'synth_neon') {
-          addMark(br.center, new THREE.Mesh(this.dashGeo, this.neonCenterMat));
-          addMark(br.center - br.halfW + 0.3, new THREE.Mesh(this.dashGeo, this.neonEdgeMat));
-          addMark(br.center + br.halfW - 0.3, new THREE.Mesh(this.dashGeo, this.neonEdgeMat));
+          addBranchMark(s, 0, new THREE.Mesh(this.dashGeo, this.neonCenterMat));
+          if (br.drawLeft) {
+            addBranchMark(s, -br.halfW + 0.3, new THREE.Mesh(this.dashGeo, this.neonEdgeMat));
+          }
+          if (br.drawRight) {
+            addBranchMark(s, br.halfW - 0.3, new THREE.Mesh(this.dashGeo, this.neonEdgeMat));
+          }
         } else if (style === 'desert_canyon') {
-          addMark(br.center, new THREE.Mesh(this.dashGeo, this.centerLineMat));
+          addBranchMark(s, 0, new THREE.Mesh(this.dashGeo, this.centerLineMat));
           if (step % 2 === 0) {
-            addMark(
-              br.center - br.halfW - 0.4,
-              new THREE.Mesh(this.markerPostGeo, this.desertPostMat),
-              0.38
-            );
-            addMark(
-              br.center + br.halfW + 0.4,
-              new THREE.Mesh(this.markerPostGeo, this.desertPostMat),
-              0.38
-            );
+            if (br.drawLeft) {
+              addBranchMark(
+                s,
+                -br.halfW - 0.4,
+                new THREE.Mesh(this.markerPostGeo, this.desertPostMat),
+                0.38
+              );
+            }
+            if (br.drawRight) {
+              addBranchMark(
+                s,
+                br.halfW + 0.4,
+                new THREE.Mesh(this.markerPostGeo, this.desertPostMat),
+                0.38
+              );
+            }
           }
         } else if (style === 'race_circuit') {
-          addMark(br.center, new THREE.Mesh(this.dashGeo, this.dashMat));
+          addBranchMark(s, 0, new THREE.Mesh(this.dashGeo, this.dashMat));
           const mat = step % 2 === 0 ? this.curbRedMat : this.curbWhiteMat;
-          addMark(br.center - br.halfW + 0.3, new THREE.Mesh(this.curbBlockGeo, mat), 0.04);
-          addMark(br.center + br.halfW - 0.3, new THREE.Mesh(this.curbBlockGeo, mat), 0.04);
+          if (br.drawLeft) {
+            addBranchMark(s, -br.halfW + 0.3, new THREE.Mesh(this.curbBlockGeo, mat), 0.04);
+          }
+          if (br.drawRight) {
+            addBranchMark(s, br.halfW - 0.3, new THREE.Mesh(this.curbBlockGeo, mat), 0.04);
+          }
         } else if (style === 'offroad') {
-          // Twin dirt tire ruts + rustic wooden edge posts
-          addMark(br.center - 1.6, new THREE.Mesh(this.dashGeo, this.tireRutMat));
-          addMark(br.center + 1.6, new THREE.Mesh(this.dashGeo, this.tireRutMat));
+          addBranchMark(s, -1.6, new THREE.Mesh(this.dashGeo, this.tireRutMat));
+          addBranchMark(s, 1.6, new THREE.Mesh(this.dashGeo, this.tireRutMat));
           if (step % 2 === 0) {
-            addMark(
-              br.center - br.halfW - 0.3,
-              new THREE.Mesh(this.markerPostGeo, this.woodRailMat),
-              0.35
-            );
-            addMark(
-              br.center + br.halfW + 0.3,
-              new THREE.Mesh(this.markerPostGeo, this.woodRailMat),
-              0.35
-            );
+            if (br.drawLeft) {
+              addBranchMark(
+                s,
+                -br.halfW - 0.3,
+                new THREE.Mesh(this.markerPostGeo, this.woodRailMat),
+                0.35
+              );
+            }
+            if (br.drawRight) {
+              addBranchMark(
+                s,
+                br.halfW + 0.3,
+                new THREE.Mesh(this.markerPostGeo, this.woodRailMat),
+                0.35
+              );
+            }
           }
         } else if (style === 'beach_road') {
-          // Sandy beach drift edges + white dashes + coastal bollards
-          addMark(br.center, new THREE.Mesh(this.dashGeo, this.dashMat));
-          addMark(br.center - br.halfW + 0.35, new THREE.Mesh(this.dashGeo, this.sandEdgeMat));
-          addMark(br.center + br.halfW - 0.35, new THREE.Mesh(this.dashGeo, this.sandEdgeMat));
+          addBranchMark(s, 0, new THREE.Mesh(this.dashGeo, this.dashMat));
+          if (br.drawLeft) {
+            addBranchMark(s, -br.halfW + 0.35, new THREE.Mesh(this.dashGeo, this.sandEdgeMat));
+          }
+          if (br.drawRight) {
+            addBranchMark(s, br.halfW - 0.35, new THREE.Mesh(this.dashGeo, this.sandEdgeMat));
+          }
         } else if (style === 'hill_crest') {
-          addMark(br.center, new THREE.Mesh(this.dashGeo, this.centerLineMat));
+          addBranchMark(s, 0, new THREE.Mesh(this.dashGeo, this.centerLineMat));
           if (step % 2 === 0) {
-            addMark(
-              br.center - br.halfW - 0.35,
-              new THREE.Mesh(this.markerPostGeo, this.hillChevronMat),
-              0.42
-            );
-            addMark(
-              br.center + br.halfW + 0.35,
-              new THREE.Mesh(this.markerPostGeo, this.hillChevronMat),
-              0.42
-            );
+            if (br.drawLeft) {
+              addBranchMark(
+                s,
+                -br.halfW - 0.35,
+                new THREE.Mesh(this.markerPostGeo, this.hillChevronMat),
+                0.42
+              );
+            }
+            if (br.drawRight) {
+              addBranchMark(
+                s,
+                br.halfW + 0.35,
+                new THREE.Mesh(this.markerPostGeo, this.hillChevronMat),
+                0.42
+              );
+            }
           }
         } else if (style === 'flyover') {
-          addMark(br.center, new THREE.Mesh(this.dashGeo, this.centerLineMat));
+          addBranchMark(s, 0, new THREE.Mesh(this.dashGeo, this.centerLineMat));
         } else if (style === 'ring_road') {
-          // Multi-lane ring road with central concrete jersey barrier & outer dashes
-          if (!hasSplit) {
-            addMark(br.center, new THREE.Mesh(this.jerseyBarrierGeo, this.concreteMat), 0.3);
-            addMark(-br.halfW * 0.52, new THREE.Mesh(this.dashGeo, this.dashMat));
-            addMark(br.halfW * 0.52, new THREE.Mesh(this.dashGeo, this.dashMat));
+          if (!isSplit) {
+            addBranchMark(s, 0, new THREE.Mesh(this.jerseyBarrierGeo, this.concreteMat), 0.3);
+            addBranchMark(s, -br.halfW * 0.52, new THREE.Mesh(this.dashGeo, this.dashMat));
+            addBranchMark(s, br.halfW * 0.52, new THREE.Mesh(this.dashGeo, this.dashMat));
           } else {
-            addMark(br.center, new THREE.Mesh(this.dashGeo, this.centerLineMat));
+            addBranchMark(s, 0, new THREE.Mesh(this.dashGeo, this.centerLineMat));
           }
         } else if (style === 'causeway') {
-          addMark(br.center, new THREE.Mesh(this.dashGeo, this.centerLineMat));
-          addMark(br.center - br.halfW + 0.25, new THREE.Mesh(this.parapetGeo, this.concreteMat), 0.3);
-          addMark(br.center + br.halfW - 0.25, new THREE.Mesh(this.parapetGeo, this.concreteMat), 0.3);
+          addBranchMark(s, 0, new THREE.Mesh(this.dashGeo, this.centerLineMat));
+          if (br.drawLeft) {
+            addBranchMark(s, -br.halfW + 0.25, new THREE.Mesh(this.parapetGeo, this.concreteMat), 0.3);
+          }
+          if (br.drawRight) {
+            addBranchMark(s, br.halfW - 0.25, new THREE.Mesh(this.parapetGeo, this.concreteMat), 0.3);
+          }
         } else if (style === 'tunnel') {
-          addMark(br.center, new THREE.Mesh(this.dashGeo, this.centerLineMat));
-          addMark(br.center - br.halfW - 0.2, new THREE.Mesh(this.tunnelWallGeo, this.tunnelWallMat), 2.1);
-          addMark(br.center + br.halfW + 0.2, new THREE.Mesh(this.tunnelWallGeo, this.tunnelWallMat), 2.1);
-          if (!hasSplit && step % 2 === 0) {
-            addMark(br.center, new THREE.Mesh(this.tunnelRibGeo, this.tunnelWallMat), 4.35);
-            addMark(br.center, new THREE.Mesh(this.tunnelLampGeo, this.tunnelLampMat), 3.98);
+          addBranchMark(s, 0, new THREE.Mesh(this.dashGeo, this.centerLineMat));
+          if (br.drawLeft) {
+            const isOuter = !isSplit || s < 0;
+            addBranchMark(
+              s,
+              -br.halfW - 0.25,
+              isOuter
+                ? new THREE.Mesh(this.tunnelWallGeo, this.tunnelWallMat)
+                : new THREE.Mesh(this.jerseyBarrierGeo, this.tunnelWallMat),
+              isOuter ? 1.1 : 0.3
+            );
+          }
+          if (br.drawRight) {
+            const isOuter = !isSplit || s > 0;
+            addBranchMark(
+              s,
+              br.halfW + 0.25,
+              isOuter
+                ? new THREE.Mesh(this.tunnelWallGeo, this.tunnelWallMat)
+                : new THREE.Mesh(this.jerseyBarrierGeo, this.tunnelWallMat),
+              isOuter ? 1.1 : 0.3
+            );
+          }
+          if (!isSplit && step % 2 === 0) {
+            addBranchMark(s, 0, new THREE.Mesh(this.tunnelRibGeo, this.tunnelWallMat), 2.4);
+            addBranchMark(s, 0, new THREE.Mesh(this.tunnelLampGeo, this.tunnelLampMat), 2.08);
           }
         } else if (style === 'subway') {
-          addMark(br.center, new THREE.Mesh(this.dashGeo, this.neonEdgeMat));
-          addMark(br.center - br.halfW - 0.2, new THREE.Mesh(this.tunnelWallGeo, this.subwayWallMat), 1.6);
-          addMark(br.center + br.halfW + 0.2, new THREE.Mesh(this.tunnelWallGeo, this.subwayWallMat), 1.6);
-          addMark(br.center - br.halfW + 0.25, new THREE.Mesh(this.subwayStripGeo, this.subwayStripMat), 1.15);
-          addMark(br.center + br.halfW - 0.25, new THREE.Mesh(this.subwayStripGeo, this.subwayStripMat), 1.15);
-          if (!hasSplit && step === 2) {
-            addMark(br.center, new THREE.Mesh(this.tunnelRibGeo, this.subwayWallMat), 3.6);
+          addBranchMark(s, 0, new THREE.Mesh(this.dashGeo, this.neonEdgeMat));
+          if (br.drawLeft) {
+            const isOuter = !isSplit || s < 0;
+            addBranchMark(
+              s,
+              -br.halfW - 0.25,
+              isOuter
+                ? new THREE.Mesh(this.tunnelWallGeo, this.subwayWallMat)
+                : new THREE.Mesh(this.jerseyBarrierGeo, this.subwayWallMat),
+              isOuter ? 1.05 : 0.3
+            );
+            addBranchMark(s, -br.halfW + 0.2, new THREE.Mesh(this.subwayStripGeo, this.subwayStripMat), 0.72);
+          }
+          if (br.drawRight) {
+            const isOuter = !isSplit || s > 0;
+            addBranchMark(
+              s,
+              br.halfW + 0.25,
+              isOuter
+                ? new THREE.Mesh(this.tunnelWallGeo, this.subwayWallMat)
+                : new THREE.Mesh(this.jerseyBarrierGeo, this.subwayWallMat),
+              isOuter ? 1.05 : 0.3
+            );
+            addBranchMark(s, br.halfW - 0.2, new THREE.Mesh(this.subwayStripGeo, this.subwayStripMat), 0.72);
+          }
+          if (!isSplit && step === 2) {
+            addBranchMark(s, 0, new THREE.Mesh(this.tunnelRibGeo, this.subwayWallMat), 2.35);
           }
         } else if (style === 'underbridge') {
-          addMark(br.center, new THREE.Mesh(this.dashGeo, this.centerLineMat));
-          if (!hasSplit && step === 1) {
-            addMark(br.center, new THREE.Mesh(this.crossBridgeGeo, this.concreteMat), 5.3);
-            addMark(br.center - br.halfW - 1.4, new THREE.Mesh(this.crossBridgePierGeo, this.concreteMat), 2.7);
-            addMark(br.center + br.halfW + 1.4, new THREE.Mesh(this.crossBridgePierGeo, this.concreteMat), 2.7);
+          addBranchMark(s, 0, new THREE.Mesh(this.dashGeo, this.centerLineMat));
+          if (!isSplit && step === 1) {
+            addBranchMark(s, 0, new THREE.Mesh(this.crossBridgeGeo, this.concreteMat), 5.3);
+            addBranchMark(s, -br.halfW - 1.4, new THREE.Mesh(this.crossBridgePierGeo, this.concreteMat), 2.7);
+            addBranchMark(s, br.halfW + 1.4, new THREE.Mesh(this.crossBridgePierGeo, this.concreteMat), 2.7);
           }
         } else if (style === 'hairpin') {
-          addMark(br.center, new THREE.Mesh(this.dashGeo, this.centerLineMat));
+          addBranchMark(s, 0, new THREE.Mesh(this.dashGeo, this.centerLineMat));
           if (step % 2 === 0) {
             const signSide = pt.dxds >= 0 ? -1 : 1;
-            const chevron = new THREE.Mesh(this.chevronBoardGeo, this.chevronMat);
-            addMark(br.center + signSide * (br.halfW + 0.8), chevron, 1.1);
+            if (!isSplit || (signSide < 0 ? br.drawLeft : br.drawRight)) {
+              const chevron = new THREE.Mesh(this.chevronBoardGeo, this.chevronMat);
+              addBranchMark(s, signSide * (br.halfW + 0.8), chevron, 1.1);
+            }
           }
         }
 
         // Elevated Sky Flyover viaduct piers & concrete parapets
         if (pt.flyoverLift > 0.6) {
-          addMark(
-            br.center - br.halfW + 0.15,
-            new THREE.Mesh(this.parapetGeo, this.concreteMat),
-            0.35
-          );
-          addMark(
-            br.center + br.halfW - 0.15,
-            new THREE.Mesh(this.parapetGeo, this.concreteMat),
-            0.35
-          );
+          if (br.drawLeft) {
+            addBranchMark(
+              s,
+              -br.halfW + 0.15,
+              new THREE.Mesh(this.parapetGeo, this.concreteMat),
+              0.35
+            );
+          }
+          if (br.drawRight) {
+            addBranchMark(
+              s,
+              br.halfW - 0.15,
+              new THREE.Mesh(this.parapetGeo, this.concreteMat),
+              0.35
+            );
+          }
           if (step === 1) {
             const pillar = new THREE.Mesh(this.pillarGeo, this.concreteMat);
-            addMark(br.center, pillar, -4.0);
+            addBranchMark(s, 0, pillar, -4.0);
           }
         }
       }
@@ -739,7 +867,7 @@ export class HighwayWorld {
     const splitMid = getSplitState(chunkKm);
     const splitEnd = getSplitState(chunkStartKm + CHUNK_KM);
     const hasSplit =
-      splitStart.splitGap > 0.02 || splitMid.splitGap > 0.02 || splitEnd.splitGap > 0.02;
+      splitStart.inForkZone || splitMid.inForkZone || splitEnd.inForkZone;
 
     const activeStyle: RoadStyle =
       origin.flyoverLift > 0.8
@@ -800,21 +928,31 @@ export class HighwayWorld {
 
       this.deformRibbon(chunk.roadMeshLeft.geometry, chunkStartKm, origin, (km) => {
         const sp = getSplitState(km);
+        if (!sp.inForkZone) {
+          return { centerLat: -2.4, halfWidth: SPLIT_ROAD_HALF_WIDTH, yOff: 0 };
+        }
         return { centerLat: -sp.splitOffset, halfWidth: SPLIT_ROAD_HALF_WIDTH, yOff: 0 };
       });
       this.deformRibbon(chunk.roadMeshRight.geometry, chunkStartKm, origin, (km) => {
         const sp = getSplitState(km);
-        return { centerLat: sp.splitOffset, halfWidth: SPLIT_ROAD_HALF_WIDTH, yOff: 0 };
+        if (!sp.inForkZone) {
+          return { centerLat: 2.4, halfWidth: SPLIT_ROAD_HALF_WIDTH, yOff: 0.004 };
+        }
+        const yOff = sp.splitOffset < SPLIT_ROAD_HALF_WIDTH + 0.15 ? 0.004 : 0;
+        return { centerLat: sp.splitOffset, halfWidth: SPLIT_ROAD_HALF_WIDTH, yOff };
       });
 
-      const showMedian = splitMid.splitOffset > SPLIT_ROAD_HALF_WIDTH + 0.4;
+      const showMedian =
+        Math.max(splitStart.splitOffset, splitMid.splitOffset, splitEnd.splitOffset) >
+        SPLIT_ROAD_HALF_WIDTH + 0.35;
       chunk.medianMesh.visible = showMedian;
       if (showMedian) {
         chunk.medianMesh.material.color.copy(atmo.groundColor);
         this.deformRibbon(chunk.medianMesh.geometry, chunkStartKm, origin, (km) => {
           const sp = getSplitState(km);
-          const medHalf = Math.max(0.2, sp.splitOffset - SPLIT_ROAD_HALF_WIDTH);
-          return { centerLat: 0, halfWidth: medHalf, yOff: 0.08 };
+          const open = sp.splitOffset > SPLIT_ROAD_HALF_WIDTH + 0.35;
+          const medHalf = open ? Math.max(0.2, sp.splitOffset - SPLIT_ROAD_HALF_WIDTH) : 0.15;
+          return { centerLat: 0, halfWidth: medHalf, yOff: open ? 0.08 : -0.35 };
         });
       }
     }
@@ -856,12 +994,8 @@ export class HighwayWorld {
     chunk.foamStrip.visible = terrainProfile === 'beach_cliff' && !isCauseway;
     if (isCoastal) {
       this.deformRibbon(chunk.waterStrip.geometry, chunkStartKm, origin, (km) => {
-        const sp = getSplitState(km);
         const pt = getHighwayPoint(km);
-        const edge =
-          sp.splitGap > 0.02
-            ? sp.splitOffset + SPLIT_ROAD_HALF_WIDTH
-            : ROAD_HALF_WIDTH;
+        const edge = getOuterRoadEdgeAt(km);
         const span = isCauseway ? 28 : 20;
         const center = isCauseway ? edge + 24 : edge + 28;
         return { centerLat: center, halfWidth: span, yOff: -0.25 - pt.flyoverLift };
@@ -869,23 +1003,15 @@ export class HighwayWorld {
     }
     if (isCauseway) {
       this.deformRibbon(chunk.waterStripLeft.geometry, chunkStartKm, origin, (km) => {
-        const sp = getSplitState(km);
         const pt = getHighwayPoint(km);
-        const edge =
-          sp.splitGap > 0.02
-            ? sp.splitOffset + SPLIT_ROAD_HALF_WIDTH
-            : ROAD_HALF_WIDTH;
+        const edge = getOuterRoadEdgeAt(km);
         return { centerLat: -(edge + 24), halfWidth: 28, yOff: -0.25 - pt.flyoverLift };
       });
     }
     if (chunk.foamStrip.visible) {
       this.deformRibbon(chunk.foamStrip.geometry, chunkStartKm, origin, (km) => {
-        const sp = getSplitState(km);
         const pt = getHighwayPoint(km);
-        const edge =
-          sp.splitGap > 0.02
-            ? sp.splitOffset + SPLIT_ROAD_HALF_WIDTH
-            : ROAD_HALF_WIDTH;
+        const edge = getOuterRoadEdgeAt(km);
         return { centerLat: edge + 8.6, halfWidth: 0.9, yOff: -0.1 - pt.flyoverLift };
       });
     }
@@ -895,10 +1021,11 @@ export class HighwayWorld {
     // Animated swimming sea creatures (dolphins, dorsal fins, golden fish pods) in ocean/causeway water
     if (isCoastal && rng() < 0.72) {
       const creatureCount = isCauseway ? 3 : 2;
+      const roadEdge = getOuterRoadEdgeAt(chunkKm);
       for (let ci = 0; ci < creatureCount; ci++) {
         const side: -1 | 1 = isCauseway ? (rng() < 0.5 ? -1 : 1) : 1;
         const dist = (isCauseway ? 5 : 11) + rng() * 16;
-        const lat = side * (ROAD_HALF_WIDTH + dist);
+        const lat = side * (roadEdge + dist);
         const baseX = origin.nx * lat;
         const baseZ = origin.nz * lat + (rng() - 0.5) * 14;
         const baseY = -0.18 - origin.flyoverLift;
@@ -1005,10 +1132,7 @@ export class HighwayWorld {
       Math.abs(chunkIndex) % 2 === 0
     ) {
       const side: -1 | 1 = Math.abs(chunkIndex) % 4 === 0 ? -1 : 1;
-      const edge =
-        splitMid.splitGap > 0.02
-          ? splitMid.splitOffset + SPLIT_ROAD_HALF_WIDTH
-          : ROAD_HALF_WIDTH;
+      const edge = getOuterRoadEdgeAt(chunkKm);
       placeAlongRoad(
         ROAD_PROP_MANIFEST.lightPostModern,
         chunkKm,
@@ -1022,10 +1146,7 @@ export class HighwayWorld {
 
     // Highway milestone billboard every 50 chunks (1.0 km)
     if (chunkIndex > 0 && chunkIndex % 50 === 0 && activeStyle !== 'tunnel' && activeStyle !== 'subway') {
-      const edge =
-        splitMid.splitGap > 0.02
-          ? splitMid.splitOffset + SPLIT_ROAD_HALF_WIDTH
-          : ROAD_HALF_WIDTH;
+      const edge = getOuterRoadEdgeAt(chunkKm);
       placeAlongRoad(
         ROAD_PROP_MANIFEST.billboard,
         chunkKm + 0.004,
@@ -1063,15 +1184,9 @@ export class HighwayWorld {
     }
 
     const maxChunkSplitEdge = Math.max(
-      splitStart.splitGap > 0.02
-        ? splitStart.splitOffset + SPLIT_ROAD_HALF_WIDTH
-        : ROAD_HALF_WIDTH,
-      splitMid.splitGap > 0.02
-        ? splitMid.splitOffset + SPLIT_ROAD_HALF_WIDTH
-        : ROAD_HALF_WIDTH,
-      splitEnd.splitGap > 0.02
-        ? splitEnd.splitOffset + SPLIT_ROAD_HALF_WIDTH
-        : ROAD_HALF_WIDTH
+      getOuterRoadEdgeAt(chunkStartKm),
+      getOuterRoadEdgeAt(chunkKm),
+      getOuterRoadEdgeAt(chunkStartKm + CHUNK_KM)
     );
 
     // Suburban neighborhood rows: houses lined up side-by-side along both sides of the street
@@ -1091,13 +1206,7 @@ export class HighwayWorld {
           for (const frac of [0.16, 0.5, 0.84]) {
             const hKm = chunkStartKm + frac * CHUNK_KM;
             const hPt = getHighwayPoint(hKm);
-            const hSplit = getSplitState(hKm);
-            const hEdge = Math.max(
-              maxChunkSplitEdge,
-              hSplit.splitGap > 0.02
-                ? hSplit.splitOffset + SPLIT_ROAD_HALF_WIDTH
-                : ROAD_HALF_WIDTH
-            );
+            const hEdge = Math.max(maxChunkSplitEdge, getOuterRoadEdgeAt(hKm));
             const house = houses[Math.floor(rng() * houses.length)];
             const hY =
               sampleTerrainHeight(houseDist, hPt.s, side, terrainProfile) - 0.1;
@@ -1189,13 +1298,7 @@ export class HighwayWorld {
 
       const propKm = chunkStartKm + (0.1 + rng() * 0.8) * CHUNK_KM;
       const propPt = getHighwayPoint(propKm);
-      const propSplit = getSplitState(propKm);
-      const roadEdge = Math.max(
-        maxChunkSplitEdge,
-        propSplit.splitGap > 0.02
-          ? propSplit.splitOffset + SPLIT_ROAD_HALF_WIDTH
-          : ROAD_HALF_WIDTH
-      );
+      const roadEdge = Math.max(maxChunkSplitEdge, getOuterRoadEdgeAt(propKm));
 
       const side: -1 | 1 = rng() < 0.5 ? -1 : 1;
       const maxOffset = isCoastal && side > 0 ? 7.5 : 24;

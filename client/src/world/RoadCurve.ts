@@ -27,6 +27,10 @@ export interface RoadSplitState {
 
 const CURVE_PERIOD_M = 20000;
 
+export const ROAD_HALF_WIDTH = 7.0;
+export const SPLIT_ROAD_HALF_WIDTH = 4.6;
+export const SPLIT_MAX_OFFSET = 10.5;
+
 export const FORK_INTERVAL_KM = 3.5;
 export const FORK_START_OFFSET_KM = 1.8;
 export const FORK_DURATION_KM = 0.65;
@@ -177,11 +181,21 @@ export function getSplitState(km: number): RoadSplitState {
     gap = THREE.MathUtils.smoothstep((FORK_DURATION_KM - local) / rampKm, 0, 1);
   }
 
+  if (gap <= 0.001) {
+    return { splitGap: 0, splitOffset: 0, inForkZone: false };
+  }
+
+  const baseOffset = ROAD_HALF_WIDTH - SPLIT_ROAD_HALF_WIDTH;
   return {
     splitGap: gap,
-    splitOffset: gap * 10.5,
-    inForkZone: gap > 0.05,
+    splitOffset: baseOffset + gap * (SPLIT_MAX_OFFSET - baseOffset),
+    inForkZone: gap > 0.01,
   };
+}
+
+export function getOuterRoadEdgeAt(km: number): number {
+  const sp = getSplitState(km);
+  return sp.inForkZone ? sp.splitOffset + SPLIT_ROAD_HALF_WIDTH : ROAD_HALF_WIDTH;
 }
 
 export function highwayOffsetRelative(

@@ -14,7 +14,7 @@ export const DEFAULT_CRUISE_KMH = 72;
 
 export function laneToSplitLateralMeters(lane: number, km: number): number {
   const split = getSplitState(km);
-  if (split.splitGap <= 0.02) {
+  if (!split.inForkZone) {
     return laneToWorldX(lane);
   }
   const branch = lane < 0 ? -1 : 1;
@@ -347,7 +347,7 @@ export class PlayerCar {
     let hitWall = false;
 
     const split = getSplitState(this.km);
-    if (split.splitGap > 0.38) {
+    if (split.splitGap > 0.36) {
       // Median island is open: keep player cleanly inside Left ([-0.96, -0.1]) or Right ([+0.1, +0.96]) branch
       const branch = prevLane < 0 ? -1 : 1;
       if (branch < 0 && this.lane > -0.1) {
