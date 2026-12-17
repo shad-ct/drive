@@ -78,6 +78,10 @@ function normalizeModel(
   inner.position.z -= center.z;
   inner.position.y -= scaledBox.min.y;
 
+  const finalSize = new THREE.Vector3();
+  scaledBox.getSize(finalSize);
+  wrapper.userData.halfExtent = Math.max(finalSize.x, finalSize.z) * 0.5;
+
   configureMeshes(wrapper, options.receiveShadow);
   return wrapper;
 }
@@ -279,6 +283,10 @@ export function createFallbackProp(entry: PropManifestEntry): THREE.Group {
   }
 
   configureMeshes(group, true);
+  const fBox = new THREE.Box3().setFromObject(group);
+  const fSize = new THREE.Vector3();
+  fBox.getSize(fSize);
+  group.userData.halfExtent = Math.max(fSize.x, fSize.z) * 0.5;
   return group;
 }
 

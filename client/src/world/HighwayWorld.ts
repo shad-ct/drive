@@ -952,30 +952,46 @@ export class HighwayWorld {
     }
     const zone = pickZoneTheme(chunkIndex);
 
-    // Helper to place props strictly aligned to the road curve + terrain height
+    // Helper to place props strictly aligned to the road curve + terrain height,
+    // guaranteeing no wide GLB model ever overflows onto the road surface.
     const placeAlongRoad = (
       entry: PropManifestEntry,
       km: number,
       lat: number,
       yOffset: number,
       rotY: number,
-      scale: number
+      scale: number,
+      minClearanceFromRoadEdge?: {
+        side: -1 | 1;
+        roadEdge: number;
+        minGap: number;
+        maxHalfExtent?: number;
+      }
     ) => {
       const pt = getHighwayPoint(km);
-      const x = pt.x - origin.x + pt.nx * lat;
-      const y = pt.groundY - origin.y + yOffset;
-      const z = -(pt.s - origin.s) + pt.nz * lat;
-      this.spawnChunkProp(chunk, gen, entry, {
-        x,
-        y,
-        z,
-        rotY: rotY - pt.theta,
-        scale,
-      });
+      this.spawnChunkProp(
+        chunk,
+        gen,
+        entry,
+        {
+          pt,
+          origin,
+          lat,
+          yOffset,
+          rotY: rotY - pt.theta,
+          scale,
+        },
+        minClearanceFromRoadEdge
+      );
     };
 
     // Streetlights or racing gantries
-    if (roadStyle === 'race_circuit' && Math.abs(chunkIndex) % 4 === 0 && !hasSplit && origin.flyoverLift < 0.5) {
+    if (
+      roadStyle === 'race_circuit' &&
+      Math.abs(chunkIndex) % 4 === 0 &&
+      !hasSplit &&
+      origin.flyoverLift < 0.5
+    ) {
       placeAlongRoad(ROAD_PROP_MANIFEST.overheadLights, chunkKm, 0, 0, 0, 1.55);
     } else if (
       origin.flyoverLift < 0.5 &&
@@ -988,7 +1004,7 @@ export class HighwayWorld {
         primary.id === 'suburban') &&
       Math.abs(chunkIndex) % 2 === 0
     ) {
-      const side = Math.abs(chunkIndex) % 4 === 0 ? -1 : 1;
+      const side: -1 | 1 = Math.abs(chunkIndex) % 4 === 0 ? -1 : 1;
       const edge =
         splitMid.splitGap > 0.02
           ? splitMid.splitOffset + SPLIT_ROAD_HALF_WIDTH
@@ -996,41 +1012,77 @@ export class HighwayWorld {
       placeAlongRoad(
         ROAD_PROP_MANIFEST.lightPostModern,
         chunkKm,
-        side * (edge + 1.35),
+        side * (edge + 2.0),
         0,
         side < 0 ? Math.PI / 2 : -Math.PI / 2,
-        1
+        1,
+        { side, roadEdge: edge, minGap: 1.5 }
       );
     }
 
     // Highway milestone billboard every 50 chunks (1.0 km)
-    if (chunkIndex > 0 && chunkIndex % 50 === 0) {
+    if (chunkIndex > 0 && chunkIndex % 50 === 0 && activeStyle !== 'tunnel' && activeStyle !== 'subway') {
       const edge =
         splitMid.splitGap > 0.02
           ? splitMid.splitOffset + SPLIT_ROAD_HALF_WIDTH
           : ROAD_HALF_WIDTH;
-      placeAlongRoad(ROAD_PROP_MANIFEST.billboard, chunkKm + 0.004, edge + 2.8, 0, -Math.PI / 3, 1.15);
+      placeAlongRoad(
+        ROAD_PROP_MANIFEST.billboard,
+        chunkKm + 0.004,
+        edge + 3.6,
+        0,
+        -Math.PI / 3,
+        1.15,
+        { side: 1, roadEdge: edge, minGap: 2.2 }
+      );
     }
 
-    // Median island trees/rocks inside 2-road splits
-    if (hasSplit && splitMid.splitOffset > SPLIT_ROAD_HALF_WIDTH + 1.6) {
+    // Median island trees/rocks inside 2-road splits (only when median is wide enough)
+    const medianHalf = splitMid.splitOffset - SPLIT_ROAD_HALF_WIDTH;
+    if (
+      hasSplit &&
+      medianHalf > 3.6 &&
+      activeStyle !== 'tunnel' &&
+      activeStyle !== 'subway'
+    ) {
       const pool = BIOME_PROP_MANIFEST[primary.id];
-      if (pool && pool.length > 0) {
-        const entry = pool[Math.floor(rng() * pool.length)];
-        const medMax = splitMid.splitOffset - SPLIT_ROAD_HALF_WIDTH - 1.2;
-        const medLat = (rng() - 0.5) * 2 * Math.max(0.2, medMax);
-        placeAlongRoad(entry, chunkKm, medLat, 0.08, rng() * Math.PI * 2, 0.9);
+      const smallProps = pool?.filter(
+        (p) => p.fallbackKind !== 'building' && p.fallbackKind !== 'tower'
+      );
+      if (smallProps && smallProps.length > 0) {
+        const entry = smallProps[Math.floor(rng() * smallProps.length)];
+        const medMax = Math.max(0.2, medianHalf - 3.0);
+        const medLat = (rng() - 0.5) * 2 * medMax;
+        placeAlongRoad(entry, chunkKm, medLat, 0.08, rng() * Math.PI * 2, 0.85, {
+          side: medLat >= 0 ? 1 : -1,
+          roadEdge: -medianHalf,
+          minGap: 0,
+          maxHalfExtent: medianHalf - Math.abs(medLat) - 1.1,
+        });
       }
     }
 
-    // Biome props along curved roadsides (skip dense land props on open-water causeways)
-    let propCount = isCauseway ? 0 : 3;
-    if (!isCauseway) {
+    // Biome props along curved roadsides (skip dense land props on open-water causeways & inside tunnels/subways)
+    let propCount =
+      isCauseway || activeStyle === 'tunnel' || activeStyle === 'subway' ? 0 : 3;
+    if (propCount > 0) {
       if (zone === 'clearing') propCount = 1 + Math.floor(rng() * 2);
       else if (zone === 'grove') propCount = 5 + Math.floor(rng() * 3);
       else if (zone === 'settlement') propCount = 3 + Math.floor(rng() * 2);
       else if (zone === 'ridge') propCount = 4 + Math.floor(rng() * 3);
     }
+
+    const maxChunkSplitEdge = Math.max(
+      splitStart.splitGap > 0.02
+        ? splitStart.splitOffset + SPLIT_ROAD_HALF_WIDTH
+        : ROAD_HALF_WIDTH,
+      splitMid.splitGap > 0.02
+        ? splitMid.splitOffset + SPLIT_ROAD_HALF_WIDTH
+        : ROAD_HALF_WIDTH,
+      splitEnd.splitGap > 0.02
+        ? splitEnd.splitOffset + SPLIT_ROAD_HALF_WIDTH
+        : ROAD_HALF_WIDTH
+    );
 
     for (let i = 0; i < propCount; i++) {
       const useNextBiome = blendFactor > 0 && rng() < blendFactor;
@@ -1076,16 +1128,19 @@ export class HighwayWorld {
       const propKm = chunkStartKm + (0.1 + rng() * 0.8) * CHUNK_KM;
       const propPt = getHighwayPoint(propKm);
       const propSplit = getSplitState(propKm);
-      const roadEdge =
+      const roadEdge = Math.max(
+        maxChunkSplitEdge,
         propSplit.splitGap > 0.02
           ? propSplit.splitOffset + SPLIT_ROAD_HALF_WIDTH
-          : ROAD_HALF_WIDTH;
+          : ROAD_HALF_WIDTH
+      );
 
       const side: -1 | 1 = rng() < 0.5 ? -1 : 1;
-      const maxOffset = isCoastal && side > 0 ? 6.5 : 22;
-      const distFromEdge = 2.4 + rng() * (maxOffset - 2.4);
+      const maxOffset = isCoastal && side > 0 ? 7.5 : 24;
+      const distFromEdge = 3.6 + rng() * (maxOffset - 3.6);
       const lat = side * (roadEdge + distFromEdge);
-      const terrainY = sampleTerrainHeight(distFromEdge, propPt.s, side, terrainProfile) - 0.1;
+      const terrainY =
+        sampleTerrainHeight(distFromEdge, propPt.s, side, terrainProfile) - 0.1;
 
       const rotY =
         zone === 'settlement' && entry.fallbackKind === 'building'
@@ -1096,20 +1151,25 @@ export class HighwayWorld {
       const [sMin, sMax] = entry.scaleJitter ?? [0.95, 1.2];
       const scale = sMin + rng() * (sMax - sMin);
 
-      placeAlongRoad(entry, propKm, lat, terrainY, rotY, scale);
+      placeAlongRoad(entry, propKm, lat, terrainY, rotY, scale, {
+        side,
+        roadEdge,
+        minGap: 2.0,
+      });
     }
 
     if (primary.id === 'surreal' && rng() < 0.55) {
       const surrealPool = BIOME_PROP_MANIFEST.surreal;
       const entry = surrealPool[Math.floor(rng() * surrealPool.length)];
-      const side = rng() < 0.5 ? -1 : 1;
+      const side: -1 | 1 = rng() < 0.5 ? -1 : 1;
       placeAlongRoad(
         entry,
         chunkKm,
-        side * (ROAD_HALF_WIDTH + 6 + rng() * 14),
+        side * (maxChunkSplitEdge + 6 + rng() * 14),
         2.5 + rng() * 3.5,
         rng() * Math.PI * 2,
-        1.15
+        1.15,
+        { side, roadEdge: maxChunkSplitEdge, minGap: 3.5 }
       );
     }
   }
@@ -1118,11 +1178,43 @@ export class HighwayWorld {
     chunk: PooledChunk,
     gen: number,
     entry: PropManifestEntry,
-    transform: { x: number; y?: number; z: number; rotY: number; scale: number }
+    transform: {
+      pt: HighwaySample;
+      origin: HighwaySample;
+      lat: number;
+      yOffset: number;
+      rotY: number;
+      scale: number;
+    },
+    clearance?: {
+      side: -1 | 1;
+      roadEdge: number;
+      minGap: number;
+      maxHalfExtent?: number;
+    }
   ): void {
     void loadPropModel(entry).then((model) => {
       if (chunk.generation !== gen) return;
-      model.position.set(transform.x, transform.y ?? 0, transform.z);
+      const halfExtent = ((model.userData.halfExtent as number | undefined) ?? 1.5) * transform.scale;
+
+      if (clearance?.maxHalfExtent !== undefined && halfExtent > clearance.maxHalfExtent) {
+        return; // Skip if prop doesn't fit cleanly inside split median
+      }
+
+      let safeLat = transform.lat;
+      if (clearance && clearance.roadEdge > 0) {
+        const minAbsLat = clearance.roadEdge + clearance.minGap + halfExtent;
+        if (Math.abs(safeLat) < minAbsLat) {
+          safeLat = clearance.side * minAbsLat;
+        }
+      }
+
+      const { pt, origin } = transform;
+      const x = pt.x - origin.x + pt.nx * safeLat;
+      const y = pt.groundY - origin.y + transform.yOffset;
+      const z = -(pt.s - origin.s) + pt.nz * safeLat;
+
+      model.position.set(x, y, z);
       model.rotation.y = transform.rotY;
       model.scale.setScalar(transform.scale);
       chunk.propsGroup.add(model);
