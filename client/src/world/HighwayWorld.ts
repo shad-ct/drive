@@ -728,7 +728,7 @@ export class HighwayWorld {
       chunk.propsGroup.remove(chunk.propsGroup.children[0]);
     }
 
-    const chunkStartKm = Math.max(0, chunkIndex * CHUNK_KM);
+    const chunkStartKm = chunkIndex * CHUNK_KM;
     const chunkKm = chunkStartKm + 0.5 * CHUNK_KM;
     const origin = getHighwayPoint(chunkKm);
     const atmo = computeBlendedAtmosphere(chunkKm);
@@ -1062,16 +1062,6 @@ export class HighwayWorld {
       }
     }
 
-    // Biome props along curved roadsides (skip dense land props on open-water causeways & inside tunnels/subways)
-    let propCount =
-      isCauseway || activeStyle === 'tunnel' || activeStyle === 'subway' ? 0 : 3;
-    if (propCount > 0) {
-      if (zone === 'clearing') propCount = 1 + Math.floor(rng() * 2);
-      else if (zone === 'grove') propCount = 5 + Math.floor(rng() * 3);
-      else if (zone === 'settlement') propCount = 3 + Math.floor(rng() * 2);
-      else if (zone === 'ridge') propCount = 4 + Math.floor(rng() * 3);
-    }
-
     const maxChunkSplitEdge = Math.max(
       splitStart.splitGap > 0.02
         ? splitStart.splitOffset + SPLIT_ROAD_HALF_WIDTH
@@ -1083,6 +1073,78 @@ export class HighwayWorld {
         ? splitEnd.splitOffset + SPLIT_ROAD_HALF_WIDTH
         : ROAD_HALF_WIDTH
     );
+
+    // Suburban neighborhood rows: houses lined up side-by-side along both sides of the street
+    if (
+      primary.id === 'suburban' &&
+      !isCauseway &&
+      activeStyle !== 'tunnel' &&
+      activeStyle !== 'subway'
+    ) {
+      const subPool = BIOME_PROP_MANIFEST.suburban;
+      const houses = subPool.filter((p) => p.fallbackKind === 'building');
+      const trees = subPool.filter((p) => p.fallbackKind === 'tree');
+      if (houses.length > 0) {
+        for (const side of [-1, 1] as const) {
+          if (rng() < 0.15) continue; // occasional small park/gap
+          const houseDist = 4.6 + rng() * 1.4;
+          for (const frac of [0.16, 0.5, 0.84]) {
+            const hKm = chunkStartKm + frac * CHUNK_KM;
+            const hPt = getHighwayPoint(hKm);
+            const hSplit = getSplitState(hKm);
+            const hEdge = Math.max(
+              maxChunkSplitEdge,
+              hSplit.splitGap > 0.02
+                ? hSplit.splitOffset + SPLIT_ROAD_HALF_WIDTH
+                : ROAD_HALF_WIDTH
+            );
+            const house = houses[Math.floor(rng() * houses.length)];
+            const hY =
+              sampleTerrainHeight(houseDist, hPt.s, side, terrainProfile) - 0.1;
+            placeAlongRoad(
+              house,
+              hKm,
+              side * (hEdge + houseDist),
+              hY,
+              side < 0 ? Math.PI / 2 : -Math.PI / 2,
+              1.05,
+              { side, roadEdge: hEdge, minGap: 2.2 }
+            );
+          }
+          // Add yard trees behind the house row
+          if (trees.length > 0 && rng() < 0.85) {
+            const tKm = chunkStartKm + (0.25 + rng() * 0.5) * CHUNK_KM;
+            const tPt = getHighwayPoint(tKm);
+            const tDist = 11.5 + rng() * 4.5;
+            const tY =
+              sampleTerrainHeight(tDist, tPt.s, side, terrainProfile) - 0.1;
+            placeAlongRoad(
+              trees[Math.floor(rng() * trees.length)],
+              tKm,
+              side * (maxChunkSplitEdge + tDist),
+              tY,
+              rng() * Math.PI * 2,
+              1.0,
+              { side, roadEdge: maxChunkSplitEdge, minGap: 2.2 }
+            );
+          }
+        }
+      }
+    }
+
+    // Biome props along curved roadsides (skip dense land props on open-water causeways & inside tunnels/subways)
+    let propCount =
+      isCauseway || activeStyle === 'tunnel' || activeStyle === 'subway'
+        ? 0
+        : primary.id === 'suburban'
+          ? 2
+          : 3;
+    if (propCount > 0) {
+      if (zone === 'clearing') propCount = 1 + Math.floor(rng() * 2);
+      else if (zone === 'grove') propCount = 5 + Math.floor(rng() * 3);
+      else if (zone === 'settlement') propCount = 3 + Math.floor(rng() * 2);
+      else if (zone === 'ridge') propCount = 4 + Math.floor(rng() * 3);
+    }
 
     for (let i = 0; i < propCount; i++) {
       const useNextBiome = blendFactor > 0 && rng() < blendFactor;

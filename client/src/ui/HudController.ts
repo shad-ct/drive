@@ -4,7 +4,6 @@ import type { DirectoryPlayer, LeaderboardEntry } from '../network/NetworkClient
 import {
   BIOME_SPAN_KM,
   type RoadStyle,
-  findFirstKmForBiome,
   getBiomeSampleAtKm,
   getRoadStyleAtKm,
 } from '../world/biomes';
@@ -97,8 +96,6 @@ export class HudController {
   private readonly btnTeleportClose = document.getElementById('btn-teleport-close')!;
   private readonly tpKmInput = document.getElementById('tp-km-input') as HTMLInputElement;
   private readonly btnTpKm = document.getElementById('btn-tp-km')!;
-  private readonly btnTpBeach = document.getElementById('btn-tp-beach')!;
-  private readonly tpBiomeGrid = document.getElementById('tp-biome-grid')!;
   private readonly tpDriversList = document.getElementById('tp-drivers-list')!;
 
   private readonly leaderboardDrawer = document.getElementById('leaderboard-drawer')!;
@@ -161,15 +158,9 @@ export class HudController {
       this.setLeaderboardOpen(false)
     );
 
-    this.btnTpBeach.addEventListener('click', () => {
-      const beachKm = findFirstKmForBiome('beach');
-      this.callbacks.onTeleportKm(beachKm);
-      this.setTeleportOpen(false);
-    });
-
     this.btnTpKm.addEventListener('click', () => {
       const val = Number(this.tpKmInput.value);
-      if (Number.isFinite(val) && val >= 0) {
+      if (Number.isFinite(val)) {
         this.callbacks.onTeleportKm(val);
         this.setTeleportOpen(false);
       }
@@ -179,7 +170,7 @@ export class HudController {
       if (e.key === 'Enter') {
         e.preventDefault();
         const val = Number(this.tpKmInput.value);
-        if (Number.isFinite(val) && val >= 0) {
+        if (Number.isFinite(val)) {
           this.callbacks.onTeleportKm(val);
           this.setTeleportOpen(false);
         }
@@ -225,7 +216,6 @@ export class HudController {
     });
 
     this.renderGarage();
-    this.renderBiomeTeleportButtons();
     this.syncAudioUi();
   }
 
@@ -395,30 +385,6 @@ export class HudController {
         this.lastLeaderboardRender = now;
         this.renderLeaderboard();
       }
-    }
-  }
-
-  public refreshTeleportBiomes(): void {
-    this.renderBiomeTeleportButtons();
-  }
-
-  private renderBiomeTeleportButtons(): void {
-    this.tpBiomeGrid.innerHTML = '';
-    for (let idx = 0; idx < 11; idx++) {
-      const km = idx * BIOME_SPAN_KM + 0.15;
-      const sample = getBiomeSampleAtKm(km);
-      const btn = document.createElement('button');
-      btn.type = 'button';
-      btn.className = 'btn-chip';
-      btn.textContent = `${idx * BIOME_SPAN_KM}km • ${sample.primary.id}`;
-      if (sample.primary.id === 'beach') {
-        btn.classList.add('active');
-      }
-      btn.addEventListener('click', () => {
-        this.callbacks.onTeleportKm(km);
-        this.setTeleportOpen(false);
-      });
-      this.tpBiomeGrid.appendChild(btn);
     }
   }
 
@@ -603,14 +569,27 @@ export class HudController {
     targetSpeedKmh: number,
     maxSpeedKmh = 160
   ): void {
-    this.speedValueEl.textContent = String(Math.round(speedKmh));
-    this.cruiseValueEl.textContent = String(Math.round(targetSpeedKmh));
-    const speedPct = Math.min(100, Math.max(0, (speedKmh / maxSpeedKmh) * 100));
-    const cruisePct = Math.min(100, Math.max(0, (targetSpeedKmh / maxSpeedKmh) * 100));
+    const rev = speedKmh < -0.5;
+    this.speedValueEl.textContent = rev
+      ? `R ${Math.abs(Math.round(speedKmh))}`
+      : String(Math.round(speedKmh));
+    this.cruiseValueEl.textContent =
+      targetSpeedKmh < -0.5
+        ? `R${Math.abs(Math.round(targetSpeedKmh))}`
+        : String(Math.round(targetSpeedKmh));
+    const speedPct = Math.min(
+      100,
+      Math.max(0, (Math.abs(speedKmh) / maxSpeedKmh) * 100)
+    );
+    const cruisePct = Math.min(
+      100,
+      Math.max(0, (Math.abs(targetSpeedKmh) / maxSpeedKmh) * 100)
+    );
     this.speedBarEl.style.width = `${speedPct.toFixed(1)}%`;
     this.cruiseMarkerEl.style.left = `${cruisePct.toFixed(1)}%`;
 
-    this.odometerEl.textContent = `${km.toFixed(2).padStart(7, '0')} km`;
+    const sign = km < 0 ? '-' : '';
+    this.odometerEl.textContent = `${sign}${Math.abs(km).toFixed(2).padStart(7, '0')} km`;
 
     const { primary, localKm } = getBiomeSampleAtKm(km);
     const progressPct = (localKm / BIOME_SPAN_KM) * 100;

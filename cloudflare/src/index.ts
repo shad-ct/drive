@@ -323,7 +323,7 @@ export class DriveRoom extends DurableObject<Record<string, never>> {
           if (parsed.vehicleId !== undefined) {
             current.vehicleId = sanitizeVehicleId(parsed.vehicleId);
           }
-          if (typeof parsed.km === 'number' && Number.isFinite(parsed.km) && parsed.km >= 0) {
+          if (typeof parsed.km === 'number' && Number.isFinite(parsed.km)) {
             current.km = parsed.km;
           }
           if (typeof parsed.lane === 'number' && Number.isFinite(parsed.lane)) {
@@ -332,14 +332,14 @@ export class DriveRoom extends DurableObject<Record<string, never>> {
           break;
         }
         case 'update': {
-          if (typeof parsed.km === 'number' && Number.isFinite(parsed.km) && parsed.km >= 0) {
+          if (typeof parsed.km === 'number' && Number.isFinite(parsed.km)) {
             current.km = parsed.km;
           }
           if (typeof parsed.lane === 'number' && Number.isFinite(parsed.lane)) {
             current.lane = clamp(parsed.lane, -1, 1);
           }
           if (typeof parsed.speedKmh === 'number' && Number.isFinite(parsed.speedKmh)) {
-            current.speedKmh = clamp(parsed.speedKmh, 0, 240);
+            current.speedKmh = clamp(parsed.speedKmh, -60, 240);
           }
           if (parsed.vehicleId !== undefined) {
             current.vehicleId = sanitizeVehicleId(parsed.vehicleId);

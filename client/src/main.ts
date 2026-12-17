@@ -12,7 +12,6 @@ import { HighwayWorld } from './world/HighwayWorld';
 import { WeatherAndLightingSystem } from './world/WeatherAndLighting';
 import {
   computeBlendedAtmosphere,
-  findFirstKmForBiome,
   getRoadStyleAtKm,
   setWorldSeed,
 } from './world/biomes';
@@ -73,7 +72,7 @@ function bootstrap(): void {
   let latestDirectory: DirectoryPlayer[] = [];
 
   function warpToKm(targetKm: number, label?: string): void {
-    playerCar.km = Math.max(0, targetKm);
+    playerCar.km = targetKm;
     world.update(playerCar.km);
     engine.triggerShake(0.3);
     hud.appendChatMessage(
@@ -119,7 +118,6 @@ function bootstrap(): void {
         setWorldSeed(worldSeed);
         world.forceRebuild();
         world.update(playerCar.km);
-        hud.refreshTeleportBiomes();
         hud.setNetworkStatus(true, onlineCount, nearbyCount);
       },
       onWorldState: (online, nearbyPlayers, directory, leaderboard) => {
@@ -180,12 +178,8 @@ function bootstrap(): void {
       // Support /tp <km> or /tp <driverName> directly from chat
       if (text.toLowerCase().startsWith('/tp ')) {
         const arg = text.slice(4).trim();
-        if (arg.toLowerCase() === 'beach') {
-          warpToKm(findFirstKmForBiome('beach'), 'Pacific Beach Cliffs');
-          return;
-        }
         const kmNum = Number(arg);
-        if (arg !== '' && Number.isFinite(kmNum) && kmNum >= 0) {
+        if (arg !== '' && Number.isFinite(kmNum)) {
           warpToKm(kmNum);
           return;
         }
@@ -224,7 +218,7 @@ function bootstrap(): void {
       warpToKm(km);
     },
     onTeleportPlayer: (target) => {
-      warpToKm(Math.max(0, target.km - 0.012), target.name);
+      warpToKm(target.km - 0.012, target.name);
       remoteCars.update(0.016, playerCar.km);
     },
   });
@@ -432,7 +426,7 @@ function bootstrap(): void {
 
     engine.updateCameraFollow(playerCar.group.position.x, dt);
     audio.updateSpeedAndWeather(
-      playerCar.speedKmh,
+      Math.abs(playerCar.speedKmh),
       weatherSys.getActiveWeather() === 'rain'
     );
 

@@ -36,6 +36,7 @@ export class WeatherAndLightingSystem {
   private readonly snowMat: THREE.MeshBasicMaterial;
   private readonly dummy = new THREE.Object3D();
 
+  private weatherDeck: ActiveWeather[] = [];
   private autoWeatherTarget: ActiveWeather;
   private nextWeatherSwitchAt: number;
   private activeWeather: ActiveWeather = 'clear';
@@ -81,11 +82,23 @@ export class WeatherAndLightingSystem {
       });
     }
 
-    // Pick random starting weather that flows over time
-    this.autoWeatherTarget =
-      ALL_WEATHERS[Math.floor(Math.random() * ALL_WEATHERS.length)];
+    // Shuffle all 5 weather states so none repeat until all 5 have cycled
+    this.refillWeatherDeck(null);
+    this.autoWeatherTarget = this.weatherDeck.pop()!;
     this.activeWeather = this.autoWeatherTarget;
     this.nextWeatherSwitchAt = performance.now() + 18_000 + Math.random() * 18_000;
+  }
+
+  private refillWeatherDeck(avoidFirst: ActiveWeather | null): void {
+    const deck = [...ALL_WEATHERS];
+    for (let i = deck.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      [deck[i], deck[j]] = [deck[j], deck[i]];
+    }
+    if (avoidFirst && deck[deck.length - 1] === avoidFirst) {
+      [deck[0], deck[deck.length - 1]] = [deck[deck.length - 1], deck[0]];
+    }
+    this.weatherDeck = deck;
   }
 
   public cycleTimeOfDay(): TimeOfDayMode {
@@ -184,9 +197,10 @@ export class WeatherAndLightingSystem {
       this.activeWeather = this.weatherMode;
     } else {
       if (now >= this.nextWeatherSwitchAt) {
-        const candidates = ALL_WEATHERS.filter((w) => w !== this.autoWeatherTarget);
-        this.autoWeatherTarget =
-          candidates[Math.floor(Math.random() * candidates.length)];
+        if (this.weatherDeck.length === 0) {
+          this.refillWeatherDeck(this.autoWeatherTarget);
+        }
+        this.autoWeatherTarget = this.weatherDeck.pop()!;
         this.nextWeatherSwitchAt = now + 18_000 + Math.random() * 20_000;
       }
       this.activeWeather = this.autoWeatherTarget;

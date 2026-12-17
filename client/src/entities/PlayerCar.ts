@@ -4,7 +4,7 @@ import { loadVehicleModel } from '../assets/loader';
 import { laneToWorldX } from '../world/HighwayWorld';
 import { getHighwayPoint, getSplitState } from '../world/RoadCurve';
 
-export const MIN_SPEED_KMH = 0;
+export const MIN_SPEED_KMH = -50;
 export const DEFAULT_CRUISE_KMH = 72;
 
 export function laneToSplitLateralMeters(lane: number, km: number): number {
@@ -47,6 +47,8 @@ export class PlayerCar {
   private readonly frontLensMat: THREE.MeshBasicMaterial;
   private readonly tailLeftMat: THREE.MeshBasicMaterial;
   private readonly tailRightMat: THREE.MeshBasicMaterial;
+  private readonly revLeftMat: THREE.MeshBasicMaterial;
+  private readonly revRightMat: THREE.MeshBasicMaterial;
 
   public km = 0;
   public lane = 0.25;
@@ -109,7 +111,16 @@ export class PlayerCar {
     tailL.position.set(-0.62, 0.56, 2.08);
     const tailR = new THREE.Mesh(tailGeo, this.tailRightMat);
     tailR.position.set(0.62, 0.56, 2.08);
-    this.bodyMount.add(tailL, tailR);
+
+    // Bright white reverse lights on rear (+Z)
+    this.revLeftMat = new THREE.MeshBasicMaterial({ color: 0x475569 });
+    this.revRightMat = new THREE.MeshBasicMaterial({ color: 0x475569 });
+    const revGeo = new THREE.BoxGeometry(0.18, 0.12, 0.08);
+    const revL = new THREE.Mesh(revGeo, this.revLeftMat);
+    revL.position.set(-0.34, 0.56, 2.08);
+    const revR = new THREE.Mesh(revGeo, this.revRightMat);
+    revR.position.set(0.34, 0.56, 2.08);
+    this.bodyMount.add(tailL, tailR, revL, revR);
 
     this.group.position.set(laneToWorldX(this.lane), 0, 0);
     this.setVehicle(initialVehicleId);
@@ -297,19 +308,23 @@ export class PlayerCar {
       );
     }
 
-    const rate = this.speedKmh < this.targetSpeedKmh ? this.accelRate : 3.8;
+    const rate =
+      Math.abs(this.speedKmh) < Math.abs(this.targetSpeedKmh)
+        ? this.accelRate
+        : 3.8;
     this.speedKmh = THREE.MathUtils.lerp(
       this.speedKmh,
       this.targetSpeedKmh,
       1 - Math.exp(-rate * dt)
     );
-    if (this.speedKmh < 0.2 && this.targetSpeedKmh === 0) {
+    if (Math.abs(this.speedKmh) < 0.25 && this.targetSpeedKmh === 0) {
       this.speedKmh = 0;
     }
 
     this.km += (this.speedKmh / 3600) * dt;
 
-    const speedFactor = THREE.MathUtils.clamp(this.speedKmh / 45, 0.25, 1.0);
+    const absSpeed = Math.abs(this.speedKmh);
+    const speedFactor = THREE.MathUtils.clamp(absSpeed / 45, 0.25, 1.0);
     const desiredLatVel = input.steer * this.handling * speedFactor;
     if (this.crashCooldown < 0.45) {
       this.lateralVelocity = THREE.MathUtils.lerp(
@@ -340,7 +355,7 @@ export class PlayerCar {
       const side = Math.sign(this.lane);
       this.lane = side * 0.96;
       if (
-        this.speedKmh > 40 &&
+        Math.abs(this.speedKmh) > 40 &&
         Math.abs(this.lateralVelocity) > 0.35 &&
         this.canCrash()
       ) {
@@ -356,12 +371,13 @@ export class PlayerCar {
     // Slope pitch (uphill/downhill) + steering yaw/roll
     const roadPt = getHighwayPoint(this.km);
     this.crashSpin *= Math.exp(-6 * dt);
-    const targetYaw = -this.lateralVelocity * 0.16 + this.crashSpin;
+    const dirSign = this.speedKmh < -1 ? -1 : 1;
+    const targetYaw = -dirSign * this.lateralVelocity * 0.16 + this.crashSpin;
     const targetRoll = -this.lateralVelocity * 0.09;
-    const speedNorm = this.speedKmh / Math.max(1, this.maxSpeedKmh);
+    const speedNorm = Math.abs(this.speedKmh) / Math.max(1, this.maxSpeedKmh);
 
-    // Emit speed dust / smoke / spray behind rear tires when cruising fast
-    if (this.speedKmh > 60) {
+    // Emit speed dust / smoke / spray behind rear tires when cruising fast (or reverse dust!)
+    if (Math.abs(this.speedKmh) > 60 || this.speedKmh < -22) {
       const spawnRate = 12 + speedNorm * 26;
       this.trailSpawnAccum += dt * spawnRate;
       while (this.trailSpawnAccum >= 1) {
@@ -373,7 +389,7 @@ export class PlayerCar {
     }
 
     const bobY =
-      this.speedKmh > 1
+      Math.abs(this.speedKmh) > 1
         ? Math.sin(this.elapsed * (12 + speedNorm * 14)) * 0.018 * speedNorm
         : 0;
 
@@ -394,9 +410,13 @@ export class PlayerCar {
     );
     this.bodyMount.position.y = bobY;
 
-    const braking = input.brake > 0 || this.targetSpeedKmh < this.speedKmh - 4;
+    const reversing = this.speedKmh < -1 || this.targetSpeedKmh < -1;
+    const braking =
+      !reversing && (input.brake > 0 || this.targetSpeedKmh < this.speedKmh - 4);
     this.tailLeftMat.color.setHex(braking ? 0xff6b6b : 0xb91c1c);
     this.tailRightMat.color.setHex(braking ? 0xff6b6b : 0xb91c1c);
+    this.revLeftMat.color.setHex(reversing ? 0xf8fafc : 0x475569);
+    this.revRightMat.color.setHex(reversing ? 0xf8fafc : 0x475569);
 
     return { hitWall };
   }

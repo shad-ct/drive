@@ -45,6 +45,10 @@ const HAIRPIN_INTERVAL_KM = 2.0;
 const HAIRPIN_START_KM = 1.25;
 const HAIRPIN_DURATION_KM = 0.45;
 
+function posMod(n: number, m: number): number {
+  return ((n % m) + m) % m;
+}
+
 function smoothWindow(
   km: number,
   startKm: number,
@@ -52,8 +56,7 @@ function smoothWindow(
   durationKm: number,
   rampKm: number
 ): { val: number; dValDs: number } {
-  if (km < startKm) return { val: 0, dValDs: 0 };
-  const local = (km - startKm) % intervalKm;
+  const local = posMod(km - startKm, intervalKm);
   if (local >= durationKm) return { val: 0, dValDs: 0 };
 
   if (local < rampKm) {
@@ -75,7 +78,7 @@ function smoothWindow(
 
 export function getFlyoverLift(km: number): { lift: number; slopeDyds: number } {
   const { val, dValDs } = smoothWindow(
-    Math.max(0, km),
+    km,
     FLYOVER_START_KM,
     FLYOVER_INTERVAL_KM,
     FLYOVER_DURATION_KM,
@@ -86,7 +89,7 @@ export function getFlyoverLift(km: number): { lift: number; slopeDyds: number } 
 
 export function getSubwayDip(km: number): { dip: number; slopeDyds: number } {
   const { val, dValDs } = smoothWindow(
-    Math.max(0, km),
+    km,
     SUBWAY_START_KM,
     SUBWAY_INTERVAL_KM,
     SUBWAY_DURATION_KM,
@@ -96,11 +99,9 @@ export function getSubwayDip(km: number): { dip: number; slopeDyds: number } {
 }
 
 export function getHighwayPoint(km: number): HighwaySample {
-  const safeKm = Math.max(0, km);
-  const s = safeKm * 1000;
-  const ws = s % CURVE_PERIOD_M;
+  const s = km * 1000;
+  const ws = posMod(s, CURVE_PERIOD_M);
 
-  // Base sweeping S-curves
   const k1 = (Math.PI * 2) / 500;
   const k2 = (Math.PI * 2) / 1250;
   const a1 = 22;
@@ -109,9 +110,8 @@ export function getHighwayPoint(km: number): HighwaySample {
   let x = a1 * Math.sin(ws * k1) + a2 * Math.sin(ws * k2 + 1.1);
   let dxds = a1 * k1 * Math.cos(ws * k1) + a2 * k2 * Math.cos(ws * k2 + 1.1);
 
-  // Tight hairpin switchbacks during hairpin stretches
   const hpWin = smoothWindow(
-    safeKm,
+    km,
     HAIRPIN_START_KM,
     HAIRPIN_INTERVAL_KM,
     HAIRPIN_DURATION_KM,
@@ -126,7 +126,6 @@ export function getHighwayPoint(km: number): HighwaySample {
     dxds += hpWin.val * dhx + hpWin.dValDs * hx;
   }
 
-  // Rolling uphill & downhill hills
   const e1 = (Math.PI * 2) / 625;
   const e2 = (Math.PI * 2) / 1000;
   const h1 = 12.0;
@@ -135,8 +134,8 @@ export function getHighwayPoint(km: number): HighwaySample {
   const groundY = h1 * Math.sin(ws * e1) + h2 * Math.cos(ws * e2);
   const groundDyds = h1 * e1 * Math.cos(ws * e1) - h2 * e2 * Math.sin(ws * e2);
 
-  const { lift: flyoverLift, slopeDyds: flySlope } = getFlyoverLift(safeKm);
-  const { dip: subwayDip, slopeDyds: subSlope } = getSubwayDip(safeKm);
+  const { lift: flyoverLift, slopeDyds: flySlope } = getFlyoverLift(km);
+  const { dip: subwayDip, slopeDyds: subSlope } = getSubwayDip(km);
   const y = groundY + flyoverLift - subwayDip;
   const dyds = groundDyds + flySlope + subSlope;
 
@@ -165,13 +164,7 @@ export function getHighwayPoint(km: number): HighwaySample {
 }
 
 export function getSplitState(km: number): RoadSplitState {
-  const safeKm = Math.max(0, km);
-  if (safeKm < FORK_START_OFFSET_KM) {
-    return { splitGap: 0, splitOffset: 0, inForkZone: false };
-  }
-
-  const shifted = safeKm - FORK_START_OFFSET_KM;
-  const local = shifted % FORK_INTERVAL_KM;
+  const local = posMod(km - FORK_START_OFFSET_KM, FORK_INTERVAL_KM);
   if (local >= FORK_DURATION_KM) {
     return { splitGap: 0, splitOffset: 0, inForkZone: false };
   }

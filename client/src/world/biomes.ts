@@ -292,23 +292,41 @@ export const BIOMES: BiomeDefinition[] = [
   },
 ];
 
-function getBiomeIndexForBlock(blockIndex: number): number {
-  const idx = Math.max(0, blockIndex);
-  let prev = Math.floor(
-    mulberry32(hashChunkSeed(0, currentWorldSeed ^ 0x51f2))() * BIOMES.length
-  );
-  for (let i = 1; i <= idx; i++) {
-    const r = mulberry32(hashChunkSeed(i, currentWorldSeed ^ 0x51f2))();
-    const step = 1 + Math.floor(r * (BIOMES.length - 1));
-    prev = (prev + step) % BIOMES.length;
+function buildShuffledDeck(cycleIndex: number, seed: number): number[] {
+  const deck = BIOMES.map((_, i) => i);
+  const rng = mulberry32(hashChunkSeed(cycleIndex, seed ^ 0x51f2));
+  for (let i = deck.length - 1; i > 0; i--) {
+    const j = Math.floor(rng() * (i + 1));
+    [deck[i], deck[j]] = [deck[j], deck[i]];
   }
-  return prev;
+  return deck;
+}
+
+function getBiomeIndexForBlock(blockIndex: number): number {
+  const n = BIOMES.length;
+  const cycleIndex = Math.floor(blockIndex / n);
+  const posInCycle = ((blockIndex % n) + n) % n;
+  const deck = buildShuffledDeck(cycleIndex, currentWorldSeed);
+
+  // Prevent boundary repeat between end of previous cycle and start of this cycle
+  if (posInCycle === 0) {
+    const prevDeck = buildShuffledDeck(cycleIndex - 1, currentWorldSeed);
+    if (deck[0] === prevDeck[n - 1]) {
+      [deck[0], deck[1]] = [deck[1], deck[0]];
+    }
+  } else if (posInCycle === 1) {
+    const prevDeck = buildShuffledDeck(cycleIndex - 1, currentWorldSeed);
+    if (deck[0] === prevDeck[n - 1]) {
+      [deck[0], deck[1]] = [deck[1], deck[0]];
+    }
+  }
+
+  return deck[posInCycle];
 }
 
 export function getRoadStyleAtKm(km: number): RoadStyle {
-  const safeKm = Math.max(0, km);
-  const { primary } = getBiomeSampleAtKm(safeKm);
-  const stretch = Math.floor(safeKm / 0.6);
+  const { primary } = getBiomeSampleAtKm(km);
+  const stretch = Math.floor(km / 0.6);
   const r = mulberry32(hashChunkSeed(stretch, currentWorldSeed ^ 0x99a3))();
   if (r < 0.72) {
     const idx = Math.floor(
@@ -338,16 +356,6 @@ export function getRoadStyleAtKm(km: number): RoadStyle {
     'hairpin',
   ];
   return all[Math.floor(r * all.length) % all.length];
-}
-
-export function findFirstKmForBiome(biomeId: BiomeId): number {
-  for (let block = 0; block < 48; block++) {
-    const idx = getBiomeIndexForBlock(block);
-    if (BIOMES[idx].id === biomeId) {
-      return block * BIOME_SPAN_KM + 0.15;
-    }
-  }
-  return 0;
 }
 
 export interface BlendedBiomeAtmosphere {
@@ -383,11 +391,10 @@ export function getBiomeSampleAtKm(km: number): {
   blendFactor: number;
   localKm: number;
 } {
-  const safeKm = Math.max(0, km);
-  const blockIdx = Math.floor(safeKm / BIOME_SPAN_KM);
+  const blockIdx = Math.floor(km / BIOME_SPAN_KM);
   const idx = getBiomeIndexForBlock(blockIdx);
   const nextIdx = getBiomeIndexForBlock(blockIdx + 1);
-  const localKm = safeKm - blockIdx * BIOME_SPAN_KM;
+  const localKm = km - blockIdx * BIOME_SPAN_KM;
 
   const blendStart = BIOME_SPAN_KM - BIOME_BLEND_KM;
   const blendFactor =
