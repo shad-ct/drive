@@ -2,6 +2,8 @@ import * as THREE from 'three';
 import { loadVehicleModel } from '../assets/loader';
 import { getHighwayPoint, highwayOffsetRelative } from '../world/RoadCurve';
 import { laneToSplitLateralMeters } from './PlayerCar';
+import { LightningShockFx } from './LightningShockFx';
+import { ExhaustFireFx } from './ExhaustFireFx';
 import type { PlayerState } from '../network/NetworkClient';
 
 export interface VisibleCarAnchor {
@@ -33,6 +35,8 @@ interface RemoteCarEntity {
   lastSeenMs: number;
   loadSeq: number;
   bumpOffsetLane: number;
+  exhaustFireFx: ExhaustFireFx;
+  lightningFx: LightningShockFx;
 }
 
 const UP_AXIS = new THREE.Vector3(0, 1, 0);
@@ -73,6 +77,8 @@ export class RemoteCarManager {
 
     for (const [id, car] of this.cars.entries()) {
       if (!seenIds.has(id)) {
+        car.exhaustFireFx.dispose();
+        car.lightningFx.dispose();
         this.group.remove(car.group);
         this.cars.delete(id);
       }
@@ -81,6 +87,8 @@ export class RemoteCarManager {
 
   public clear(): void {
     for (const car of this.cars.values()) {
+      car.exhaustFireFx.dispose();
+      car.lightningFx.dispose();
       this.group.remove(car.group);
     }
     this.cars.clear();
@@ -122,6 +130,8 @@ export class RemoteCarManager {
         THREE.MathUtils.clamp(-laneDelta * 0.14, -0.25, 0.25),
         1 - Math.exp(-10 * dt)
       );
+      car.exhaustFireFx.update(dt, car.speedKmh);
+      car.lightningFx.update(dt, car.speedKmh);
     }
   }
 
@@ -135,7 +145,10 @@ export class RemoteCarManager {
   ): RemoteCarEntity {
     const group = new THREE.Group();
     const bodyMount = new THREE.Group();
+    const exhaustFireFx = new ExhaustFireFx(false);
+    const lightningFx = new LightningShockFx(false);
     group.add(bodyMount);
+    group.add(exhaustFireFx.group, lightningFx.group);
 
     const tailMat = new THREE.MeshBasicMaterial({ color: 0xef4444 });
     const tailGeo = new THREE.BoxGeometry(0.28, 0.12, 0.08);
@@ -161,6 +174,8 @@ export class RemoteCarManager {
       lastSeenMs: performance.now(),
       loadSeq: 0,
       bumpOffsetLane: 0,
+      exhaustFireFx,
+      lightningFx,
     };
 
     this.swapVehicleMesh(entity, vehicleId);

@@ -3,6 +3,11 @@ import { getVehicleEntry } from '../assets/manifest';
 import { loadVehicleModel } from '../assets/loader';
 import { laneToWorldX } from '../world/HighwayWorld';
 import { getHighwayPoint, getSplitState } from '../world/RoadCurve';
+import {
+  LIGHTNING_SPEED_THRESHOLD_KMH,
+  LightningShockFx,
+} from './LightningShockFx';
+import { FIRE_SPEED_THRESHOLD_KMH, ExhaustFireFx } from './ExhaustFireFx';
 
 export const MIN_SPEED_KMH = -50;
 export const DEFAULT_CRUISE_KMH = 72;
@@ -70,12 +75,15 @@ export class PlayerCar {
   private readonly particles: TrailParticle[] = [];
   private readonly sparkGeo = new THREE.BoxGeometry(0.18, 0.18, 0.18);
   private readonly puffGeo = new THREE.BoxGeometry(0.28, 0.24, 0.28);
+  private readonly lightningFx = new LightningShockFx(true);
+  private readonly exhaustFireFx = new ExhaustFireFx(true);
   private trailSpawnAccum = 0;
 
   constructor(initialVehicleId = 'sedan') {
     this.vehicleId = initialVehicleId;
     this.group.add(this.bodyMount);
     this.group.add(this.fxGroup);
+    this.fxGroup.add(this.exhaustFireFx.group, this.lightningFx.group);
 
     this.headlightLeft = this.createHeadlight(-0.62);
     this.headlightRight = this.createHeadlight(0.62);
@@ -375,9 +383,17 @@ export class PlayerCar {
     const targetYaw = -dirSign * this.lateralVelocity * 0.16 + this.crashSpin;
     const targetRoll = -this.lateralVelocity * 0.09;
     const speedNorm = Math.abs(this.speedKmh) / Math.max(1, this.maxSpeedKmh);
+    const absSpeedKmh = Math.abs(this.speedKmh);
+    const isLightningSpeed = absSpeedKmh >= LIGHTNING_SPEED_THRESHOLD_KMH;
+    const isFireSpeed =
+      !isLightningSpeed && absSpeedKmh >= FIRE_SPEED_THRESHOLD_KMH;
 
-    // Emit speed dust / smoke / spray behind rear tires when cruising fast (or reverse dust!)
-    if (Math.abs(this.speedKmh) > 60 || this.speedKmh < -22) {
+    // 200+ km/h -> electric lightning; 150-199 km/h -> rear exhaust fire; <150 -> smoke/dust/spray
+    this.exhaustFireFx.update(dt, this.speedKmh);
+    this.lightningFx.update(dt, this.speedKmh);
+    if (isLightningSpeed || isFireSpeed) {
+      this.trailSpawnAccum = 0;
+    } else if (Math.abs(this.speedKmh) > 60 || this.speedKmh < -22) {
       const spawnRate = 12 + speedNorm * 26;
       this.trailSpawnAccum += dt * spawnRate;
       while (this.trailSpawnAccum >= 1) {
