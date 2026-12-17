@@ -23,6 +23,12 @@ const ROAD_STYLE_LABELS: Record<RoadStyle, string> = {
   hill_crest: 'Hill Crest Route',
   offroad: 'Dirt Offroad Trail',
   beach_road: 'Beach Sand Road',
+  ring_road: 'Urban Ring Road',
+  subway: 'Subway Metro Trench',
+  underbridge: 'Underbridge Pass',
+  tunnel: 'Mountain Tunnel',
+  causeway: 'Ocean Causeway',
+  hairpin: 'Forest Hairpin Bend',
 };
 
 export interface HudCallbacks {
@@ -619,7 +625,13 @@ export class HudController {
     const pt = getHighwayPoint(km);
     const split = getSplitState(km);
     const styleKey: RoadStyle =
-      pt.flyoverLift > 0.8 ? 'flyover' : getRoadStyleAtKm(km);
+      pt.flyoverLift > 0.8
+        ? 'flyover'
+        : pt.subwayDip > 0.6
+          ? 'subway'
+          : pt.hairpinFactor > 0.35
+            ? 'hairpin'
+            : getRoadStyleAtKm(km);
     const splitTag = split.splitGap > 0.35 ? ' • 2-Way Split' : '';
     this.roadStyleLabelEl.textContent = `Road: ${ROAD_STYLE_LABELS[styleKey]}${splitTag}`;
   }

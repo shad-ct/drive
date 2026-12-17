@@ -6,6 +6,8 @@ export interface HighwaySample {
   y: number;
   groundY: number;
   flyoverLift: number;
+  subwayDip: number;
+  hairpinFactor: number;
   dxds: number;
   dyds: number;
   theta: number;
@@ -34,48 +36,95 @@ const FLYOVER_START_KM = 0.75;
 const FLYOVER_DURATION_KM = 0.48;
 const FLYOVER_HEIGHT_M = 6.0;
 
-export function getFlyoverLift(km: number): { lift: number; slopeDyds: number } {
-  const safeKm = Math.max(0, km);
-  if (safeKm < FLYOVER_START_KM) return { lift: 0, slopeDyds: 0 };
+const SUBWAY_INTERVAL_KM = 3.2;
+const SUBWAY_START_KM = 2.55;
+const SUBWAY_DURATION_KM = 0.48;
+const SUBWAY_DEPTH_M = 2.2;
 
-  const local = (safeKm - FLYOVER_START_KM) % FLYOVER_INTERVAL_KM;
-  if (local >= FLYOVER_DURATION_KM) return { lift: 0, slopeDyds: 0 };
+const HAIRPIN_INTERVAL_KM = 2.0;
+const HAIRPIN_START_KM = 1.25;
+const HAIRPIN_DURATION_KM = 0.45;
 
-  const rampKm = 0.09; // 90m smooth viaduct ramp
+function smoothWindow(
+  km: number,
+  startKm: number,
+  intervalKm: number,
+  durationKm: number,
+  rampKm: number
+): { val: number; dValDs: number } {
+  if (km < startKm) return { val: 0, dValDs: 0 };
+  const local = (km - startKm) % intervalKm;
+  if (local >= durationKm) return { val: 0, dValDs: 0 };
+
   if (local < rampKm) {
     const t = local / rampKm;
-    const smooth = t * t * (3 - 2 * t);
-    const dSmoothDt = 6 * t * (1 - t);
     return {
-      lift: FLYOVER_HEIGHT_M * smooth,
-      slopeDyds: (FLYOVER_HEIGHT_M * dSmoothDt) / (rampKm * 1000),
+      val: t * t * (3 - 2 * t),
+      dValDs: (6 * t * (1 - t)) / (rampKm * 1000),
     };
   }
-  if (local > FLYOVER_DURATION_KM - rampKm) {
-    const t = (FLYOVER_DURATION_KM - local) / rampKm;
-    const smooth = t * t * (3 - 2 * t);
-    const dSmoothDt = 6 * t * (1 - t);
+  if (local > durationKm - rampKm) {
+    const t = (durationKm - local) / rampKm;
     return {
-      lift: FLYOVER_HEIGHT_M * smooth,
-      slopeDyds: -(FLYOVER_HEIGHT_M * dSmoothDt) / (rampKm * 1000),
+      val: t * t * (3 - 2 * t),
+      dValDs: -(6 * t * (1 - t)) / (rampKm * 1000),
     };
   }
-  return { lift: FLYOVER_HEIGHT_M, slopeDyds: 0 };
+  return { val: 1, dValDs: 0 };
+}
+
+export function getFlyoverLift(km: number): { lift: number; slopeDyds: number } {
+  const { val, dValDs } = smoothWindow(
+    Math.max(0, km),
+    FLYOVER_START_KM,
+    FLYOVER_INTERVAL_KM,
+    FLYOVER_DURATION_KM,
+    0.09
+  );
+  return { lift: FLYOVER_HEIGHT_M * val, slopeDyds: FLYOVER_HEIGHT_M * dValDs };
+}
+
+export function getSubwayDip(km: number): { dip: number; slopeDyds: number } {
+  const { val, dValDs } = smoothWindow(
+    Math.max(0, km),
+    SUBWAY_START_KM,
+    SUBWAY_INTERVAL_KM,
+    SUBWAY_DURATION_KM,
+    0.08
+  );
+  return { dip: SUBWAY_DEPTH_M * val, slopeDyds: -SUBWAY_DEPTH_M * dValDs };
 }
 
 export function getHighwayPoint(km: number): HighwaySample {
-  const s = Math.max(0, km) * 1000;
+  const safeKm = Math.max(0, km);
+  const s = safeKm * 1000;
   const ws = s % CURVE_PERIOD_M;
 
-  // Sweeping S-curves
+  // Base sweeping S-curves
   const k1 = (Math.PI * 2) / 500;
   const k2 = (Math.PI * 2) / 1250;
   const a1 = 22;
   const a2 = 34;
 
-  const x = a1 * Math.sin(ws * k1) + a2 * Math.sin(ws * k2 + 1.1);
-  const dxds =
-    a1 * k1 * Math.cos(ws * k1) + a2 * k2 * Math.cos(ws * k2 + 1.1);
+  let x = a1 * Math.sin(ws * k1) + a2 * Math.sin(ws * k2 + 1.1);
+  let dxds = a1 * k1 * Math.cos(ws * k1) + a2 * k2 * Math.cos(ws * k2 + 1.1);
+
+  // Tight hairpin switchbacks during hairpin stretches
+  const hpWin = smoothWindow(
+    safeKm,
+    HAIRPIN_START_KM,
+    HAIRPIN_INTERVAL_KM,
+    HAIRPIN_DURATION_KM,
+    0.1
+  );
+  if (hpWin.val > 0) {
+    const kh = (Math.PI * 2) / 160;
+    const ah = 24;
+    const hx = ah * Math.sin(ws * kh);
+    const dhx = ah * kh * Math.cos(ws * kh);
+    x += hpWin.val * hx;
+    dxds += hpWin.val * dhx + hpWin.dValDs * hx;
+  }
 
   // Rolling uphill & downhill hills
   const e1 = (Math.PI * 2) / 625;
@@ -86,9 +135,10 @@ export function getHighwayPoint(km: number): HighwaySample {
   const groundY = h1 * Math.sin(ws * e1) + h2 * Math.cos(ws * e2);
   const groundDyds = h1 * e1 * Math.cos(ws * e1) - h2 * e2 * Math.sin(ws * e2);
 
-  const { lift: flyoverLift, slopeDyds } = getFlyoverLift(km);
-  const y = groundY + flyoverLift;
-  const dyds = groundDyds + slopeDyds;
+  const { lift: flyoverLift, slopeDyds: flySlope } = getFlyoverLift(safeKm);
+  const { dip: subwayDip, slopeDyds: subSlope } = getSubwayDip(safeKm);
+  const y = groundY + flyoverLift - subwayDip;
+  const dyds = groundDyds + flySlope + subSlope;
 
   const theta = Math.atan(dxds);
   const pitch = Math.atan(dyds);
@@ -97,7 +147,21 @@ export function getHighwayPoint(km: number): HighwaySample {
   const nx = 1 / len;
   const nz = dxds / len;
 
-  return { s, x, y, groundY, flyoverLift, dxds, dyds, theta, pitch, nx, nz };
+  return {
+    s,
+    x,
+    y,
+    groundY,
+    flyoverLift,
+    subwayDip,
+    hairpinFactor: hpWin.val,
+    dxds,
+    dyds,
+    theta,
+    pitch,
+    nx,
+    nz,
+  };
 }
 
 export function getSplitState(km: number): RoadSplitState {

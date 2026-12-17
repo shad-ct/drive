@@ -100,6 +100,16 @@ const TERRAIN_WIDTH = 44;
 const TERRAIN_SEG_X = 8;
 const TERRAIN_SEG_Z = 6;
 
+interface SeaCreature {
+  mesh: THREE.Group;
+  baseX: number;
+  baseY: number;
+  baseZ: number;
+  phase: number;
+  speed: number;
+  kind: 'dolphin' | 'fin' | 'fish';
+}
+
 interface PooledChunk {
   group: THREE.Group;
   propsGroup: THREE.Group;
@@ -111,7 +121,9 @@ interface PooledChunk {
   leftTerrain: THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>;
   rightTerrain: THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>;
   waterStrip: THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>;
+  waterStripLeft: THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>;
   foamStrip: THREE.Mesh<THREE.BufferGeometry, THREE.MeshBasicMaterial>;
+  seaCreatures: SeaCreature[];
   assignedIndex: number;
   assignedSeed: number;
   generation: number;
@@ -156,6 +168,40 @@ export class HighwayWorld {
   private readonly pillarGeo = new THREE.BoxGeometry(1.4, 8.0, 1.4);
   private readonly parapetGeo = new THREE.BoxGeometry(0.35, 0.75, 4.8);
   private readonly hillChevronMat = new THREE.MeshBasicMaterial({ color: 0xf59e0b });
+
+  // Tunnel, Subway, Underbridge, Ring Road & Hairpin geometries/materials
+  private readonly tunnelWallGeo = new THREE.BoxGeometry(0.8, 4.4, 5.0);
+  private readonly tunnelRibGeo = new THREE.BoxGeometry(15.2, 0.55, 0.75);
+  private readonly tunnelLampGeo = new THREE.BoxGeometry(1.8, 0.22, 0.45);
+  private readonly tunnelWallMat = new THREE.MeshStandardMaterial({
+    color: 0x334155,
+    roughness: 0.9,
+  });
+  private readonly tunnelLampMat = new THREE.MeshBasicMaterial({ color: 0xfef08a });
+  private readonly subwayWallMat = new THREE.MeshStandardMaterial({
+    color: 0x1e293b,
+    roughness: 0.75,
+  });
+  private readonly subwayStripMat = new THREE.MeshBasicMaterial({ color: 0x22d3ee });
+  private readonly subwayStripGeo = new THREE.BoxGeometry(0.14, 0.18, 4.8);
+  private readonly crossBridgeGeo = new THREE.BoxGeometry(36, 1.3, 4.2);
+  private readonly crossBridgePierGeo = new THREE.BoxGeometry(1.5, 5.6, 2.2);
+  private readonly jerseyBarrierGeo = new THREE.BoxGeometry(0.45, 0.65, 4.8);
+  private readonly chevronBoardGeo = new THREE.BoxGeometry(0.95, 0.7, 0.15);
+  private readonly chevronMat = new THREE.MeshBasicMaterial({ color: 0xef4444 });
+
+  // Animated sea creature materials/geometries
+  private readonly dolphinMat = new THREE.MeshStandardMaterial({
+    color: 0x60a5fa,
+    roughness: 0.4,
+    flatShading: true,
+  });
+  private readonly finMat = new THREE.MeshStandardMaterial({
+    color: 0x334155,
+    roughness: 0.5,
+    flatShading: true,
+  });
+  private readonly fishMat = new THREE.MeshBasicMaterial({ color: 0xfbbf24 });
 
   private wetRoadFactor = 0;
 
@@ -258,6 +304,10 @@ export class HighwayWorld {
     waterStrip.visible = false;
     waterStrip.receiveShadow = true;
 
+    const waterStripLeft = new THREE.Mesh(createRibbonGeo(2, ROAD_SEG_Z), waterMat);
+    waterStripLeft.visible = false;
+    waterStripLeft.receiveShadow = true;
+
     const foamMat = new THREE.MeshBasicMaterial({
       color: 0xe0f2fe,
       transparent: true,
@@ -274,6 +324,7 @@ export class HighwayWorld {
       leftTerrain,
       rightTerrain,
       waterStrip,
+      waterStripLeft,
       foamStrip
     );
 
@@ -288,7 +339,9 @@ export class HighwayWorld {
       leftTerrain,
       rightTerrain,
       waterStrip,
+      waterStripLeft,
       foamStrip,
+      seaCreatures: [],
       assignedIndex: Number.NaN,
       assignedSeed: 0,
       generation: 0,
@@ -394,7 +447,7 @@ export class HighwayWorld {
     geo.computeVertexNormals();
   }
 
-  public update(playerKm: number): void {
+  public update(playerKm: number, timeSec = 0): void {
     const baseChunk = Math.floor(playerKm / CHUNK_KM);
     const minChunk = baseChunk - CHUNKS_BEHIND;
     const maxChunk = baseChunk + CHUNKS_AHEAD;
@@ -436,6 +489,34 @@ export class HighwayWorld {
         ckPt.y - origin.y,
         -(ckPt.s - origin.s)
       );
+
+      // Animate swimming dolphins, dorsal fins & fish pods in water
+      for (const sc of chunk.seaCreatures) {
+        const t = timeSec * sc.speed + sc.phase;
+        if (sc.kind === 'dolphin') {
+          const arc = Math.sin(t);
+          sc.mesh.position.set(
+            sc.baseX + Math.cos(t * 0.4) * 1.8,
+            sc.baseY + Math.max(-0.4, arc * 1.6),
+            sc.baseZ + Math.sin(t * 0.5) * 2.2
+          );
+          sc.mesh.rotation.x = Math.cos(t) * 0.55;
+        } else if (sc.kind === 'fin') {
+          sc.mesh.position.set(
+            sc.baseX + Math.sin(t * 0.7) * 3.0,
+            sc.baseY + Math.sin(t * 2.2) * 0.12,
+            sc.baseZ + Math.cos(t * 0.7) * 3.0
+          );
+          sc.mesh.rotation.y = -t * 0.7;
+        } else {
+          sc.mesh.position.set(
+            sc.baseX + Math.sin(t * 1.3) * 1.5,
+            sc.baseY + Math.sin(t * 3.0) * 0.08,
+            sc.baseZ + Math.cos(t * 1.1) * 1.5
+          );
+          sc.mesh.rotation.y = t * 1.2;
+        }
+      }
     }
   }
 
@@ -569,6 +650,50 @@ export class HighwayWorld {
           }
         } else if (style === 'flyover') {
           addMark(br.center, new THREE.Mesh(this.dashGeo, this.centerLineMat));
+        } else if (style === 'ring_road') {
+          // Multi-lane ring road with central concrete jersey barrier & outer dashes
+          if (!hasSplit) {
+            addMark(br.center, new THREE.Mesh(this.jerseyBarrierGeo, this.concreteMat), 0.3);
+            addMark(-br.halfW * 0.52, new THREE.Mesh(this.dashGeo, this.dashMat));
+            addMark(br.halfW * 0.52, new THREE.Mesh(this.dashGeo, this.dashMat));
+          } else {
+            addMark(br.center, new THREE.Mesh(this.dashGeo, this.centerLineMat));
+          }
+        } else if (style === 'causeway') {
+          addMark(br.center, new THREE.Mesh(this.dashGeo, this.centerLineMat));
+          addMark(br.center - br.halfW + 0.25, new THREE.Mesh(this.parapetGeo, this.concreteMat), 0.3);
+          addMark(br.center + br.halfW - 0.25, new THREE.Mesh(this.parapetGeo, this.concreteMat), 0.3);
+        } else if (style === 'tunnel') {
+          addMark(br.center, new THREE.Mesh(this.dashGeo, this.centerLineMat));
+          addMark(br.center - br.halfW - 0.2, new THREE.Mesh(this.tunnelWallGeo, this.tunnelWallMat), 2.1);
+          addMark(br.center + br.halfW + 0.2, new THREE.Mesh(this.tunnelWallGeo, this.tunnelWallMat), 2.1);
+          if (!hasSplit && step % 2 === 0) {
+            addMark(br.center, new THREE.Mesh(this.tunnelRibGeo, this.tunnelWallMat), 4.35);
+            addMark(br.center, new THREE.Mesh(this.tunnelLampGeo, this.tunnelLampMat), 3.98);
+          }
+        } else if (style === 'subway') {
+          addMark(br.center, new THREE.Mesh(this.dashGeo, this.neonEdgeMat));
+          addMark(br.center - br.halfW - 0.2, new THREE.Mesh(this.tunnelWallGeo, this.subwayWallMat), 1.6);
+          addMark(br.center + br.halfW + 0.2, new THREE.Mesh(this.tunnelWallGeo, this.subwayWallMat), 1.6);
+          addMark(br.center - br.halfW + 0.25, new THREE.Mesh(this.subwayStripGeo, this.subwayStripMat), 1.15);
+          addMark(br.center + br.halfW - 0.25, new THREE.Mesh(this.subwayStripGeo, this.subwayStripMat), 1.15);
+          if (!hasSplit && step === 2) {
+            addMark(br.center, new THREE.Mesh(this.tunnelRibGeo, this.subwayWallMat), 3.6);
+          }
+        } else if (style === 'underbridge') {
+          addMark(br.center, new THREE.Mesh(this.dashGeo, this.centerLineMat));
+          if (!hasSplit && step === 1) {
+            addMark(br.center, new THREE.Mesh(this.crossBridgeGeo, this.concreteMat), 5.3);
+            addMark(br.center - br.halfW - 1.4, new THREE.Mesh(this.crossBridgePierGeo, this.concreteMat), 2.7);
+            addMark(br.center + br.halfW + 1.4, new THREE.Mesh(this.crossBridgePierGeo, this.concreteMat), 2.7);
+          }
+        } else if (style === 'hairpin') {
+          addMark(br.center, new THREE.Mesh(this.dashGeo, this.centerLineMat));
+          if (step % 2 === 0) {
+            const signSide = pt.dxds >= 0 ? -1 : 1;
+            const chevron = new THREE.Mesh(this.chevronBoardGeo, this.chevronMat);
+            addMark(br.center + signSide * (br.halfW + 0.8), chevron, 1.1);
+          }
         }
 
         // Elevated Sky Flyover viaduct piers & concrete parapets
@@ -596,6 +721,7 @@ export class HighwayWorld {
     chunk.assignedIndex = chunkIndex;
     chunk.assignedSeed = worldSeed;
     chunk.generation += 1;
+    chunk.seaCreatures = [];
     const gen = chunk.generation;
 
     while (chunk.propsGroup.children.length > 0) {
@@ -615,7 +741,14 @@ export class HighwayWorld {
     const hasSplit =
       splitStart.splitGap > 0.02 || splitMid.splitGap > 0.02 || splitEnd.splitGap > 0.02;
 
-    const activeStyle: RoadStyle = origin.flyoverLift > 0.8 ? 'flyover' : roadStyle;
+    const activeStyle: RoadStyle =
+      origin.flyoverLift > 0.8
+        ? 'flyover'
+        : origin.subwayDip > 0.6
+          ? 'subway'
+          : origin.hairpinFactor > 0.35
+            ? 'hairpin'
+            : roadStyle;
 
     const roadColors: Record<RoadStyle, number> = {
       highway: 0x1f2937,
@@ -630,6 +763,12 @@ export class HighwayWorld {
       hill_crest: 0x334155,
       offroad: 0x7c5836,
       beach_road: 0x8c826b,
+      ring_road: 0x1e293b,
+      subway: 0x111827,
+      underbridge: 0x293548,
+      tunnel: 0x1f2937,
+      causeway: 0x475569,
+      hairpin: 0x374151,
     };
     const roadHex = roadColors[activeStyle];
     const roadRoughness = THREE.MathUtils.lerp(0.88, 0.24, this.wetRoadFactor);
@@ -683,29 +822,38 @@ export class HighwayWorld {
     this.buildRoadDecor(chunk, chunkStartKm, origin, activeStyle, hasSplit);
 
     const terrainProfile = primary.terrainProfile;
-    const isCoastal = Boolean(primary.waterSide || (blendFactor > 0.35 && next.waterSide));
+    const isCauseway = activeStyle === 'causeway';
+    const isCoastal = Boolean(
+      isCauseway || primary.waterSide || (blendFactor > 0.35 && next.waterSide)
+    );
 
-    this.deformTerrainSide(
-      chunk.leftTerrain,
-      chunkStartKm,
-      origin,
-      -1,
-      atmo.groundColor,
-      atmo.hillPeakColor,
-      terrainProfile
-    );
-    this.deformTerrainSide(
-      chunk.rightTerrain,
-      chunkStartKm,
-      origin,
-      1,
-      atmo.groundColor,
-      atmo.hillPeakColor,
-      terrainProfile
-    );
+    chunk.leftTerrain.visible = !isCauseway;
+    chunk.rightTerrain.visible = !isCauseway;
+
+    if (!isCauseway) {
+      this.deformTerrainSide(
+        chunk.leftTerrain,
+        chunkStartKm,
+        origin,
+        -1,
+        atmo.groundColor,
+        atmo.hillPeakColor,
+        terrainProfile
+      );
+      this.deformTerrainSide(
+        chunk.rightTerrain,
+        chunkStartKm,
+        origin,
+        1,
+        atmo.groundColor,
+        atmo.hillPeakColor,
+        terrainProfile
+      );
+    }
 
     chunk.waterStrip.visible = isCoastal;
-    chunk.foamStrip.visible = terrainProfile === 'beach_cliff';
+    chunk.waterStripLeft.visible = isCauseway;
+    chunk.foamStrip.visible = terrainProfile === 'beach_cliff' && !isCauseway;
     if (isCoastal) {
       this.deformRibbon(chunk.waterStrip.geometry, chunkStartKm, origin, (km) => {
         const sp = getSplitState(km);
@@ -714,10 +862,23 @@ export class HighwayWorld {
           sp.splitGap > 0.02
             ? sp.splitOffset + SPLIT_ROAD_HALF_WIDTH
             : ROAD_HALF_WIDTH;
-        return { centerLat: edge + 28, halfWidth: 20, yOff: -0.15 - pt.flyoverLift };
+        const span = isCauseway ? 28 : 20;
+        const center = isCauseway ? edge + 24 : edge + 28;
+        return { centerLat: center, halfWidth: span, yOff: -0.25 - pt.flyoverLift };
       });
     }
-    if (terrainProfile === 'beach_cliff') {
+    if (isCauseway) {
+      this.deformRibbon(chunk.waterStripLeft.geometry, chunkStartKm, origin, (km) => {
+        const sp = getSplitState(km);
+        const pt = getHighwayPoint(km);
+        const edge =
+          sp.splitGap > 0.02
+            ? sp.splitOffset + SPLIT_ROAD_HALF_WIDTH
+            : ROAD_HALF_WIDTH;
+        return { centerLat: -(edge + 24), halfWidth: 28, yOff: -0.25 - pt.flyoverLift };
+      });
+    }
+    if (chunk.foamStrip.visible) {
       this.deformRibbon(chunk.foamStrip.geometry, chunkStartKm, origin, (km) => {
         const sp = getSplitState(km);
         const pt = getHighwayPoint(km);
@@ -730,6 +891,65 @@ export class HighwayWorld {
     }
 
     const rng = mulberry32(hashChunkSeed(chunkIndex, worldSeed ^ 0x101));
+
+    // Animated swimming sea creatures (dolphins, dorsal fins, golden fish pods) in ocean/causeway water
+    if (isCoastal && rng() < 0.72) {
+      const creatureCount = isCauseway ? 3 : 2;
+      for (let ci = 0; ci < creatureCount; ci++) {
+        const side: -1 | 1 = isCauseway ? (rng() < 0.5 ? -1 : 1) : 1;
+        const dist = (isCauseway ? 5 : 11) + rng() * 16;
+        const lat = side * (ROAD_HALF_WIDTH + dist);
+        const baseX = origin.nx * lat;
+        const baseZ = origin.nz * lat + (rng() - 0.5) * 14;
+        const baseY = -0.18 - origin.flyoverLift;
+
+        const roll = rng();
+        const kind: SeaCreature['kind'] =
+          roll < 0.38 ? 'dolphin' : roll < 0.72 ? 'fin' : 'fish';
+        const cGroup = new THREE.Group();
+
+        if (kind === 'dolphin') {
+          const body = new THREE.Mesh(
+            new THREE.BoxGeometry(0.5, 0.45, 1.45),
+            this.dolphinMat
+          );
+          const fin = new THREE.Mesh(
+            new THREE.ConeGeometry(0.22, 0.45, 4),
+            this.dolphinMat
+          );
+          fin.position.set(0, 0.38, 0);
+          cGroup.add(body, fin);
+        } else if (kind === 'fin') {
+          const fin = new THREE.Mesh(
+            new THREE.ConeGeometry(0.24, 0.7, 4),
+            this.finMat
+          );
+          fin.position.y = 0.28;
+          cGroup.add(fin);
+        } else {
+          for (let f = 0; f < 3; f++) {
+            const fish = new THREE.Mesh(
+              new THREE.BoxGeometry(0.22, 0.14, 0.42),
+              this.fishMat
+            );
+            fish.position.set((f - 1) * 0.55, 0.12, (f % 2) * 0.45);
+            cGroup.add(fish);
+          }
+        }
+
+        cGroup.position.set(baseX, baseY, baseZ);
+        chunk.propsGroup.add(cGroup);
+        chunk.seaCreatures.push({
+          mesh: cGroup,
+          baseX,
+          baseY,
+          baseZ,
+          phase: rng() * Math.PI * 2,
+          speed: 1.5 + rng() * 1.4,
+          kind,
+        });
+      }
+    }
     const zone = pickZoneTheme(chunkIndex);
 
     // Helper to place props strictly aligned to the road curve + terrain height
@@ -759,7 +979,13 @@ export class HighwayWorld {
       placeAlongRoad(ROAD_PROP_MANIFEST.overheadLights, chunkKm, 0, 0, 0, 1.55);
     } else if (
       origin.flyoverLift < 0.5 &&
-      (roadStyle === 'highway' || roadStyle === 'synth_neon' || primary.id === 'suburban') &&
+      !isCauseway &&
+      activeStyle !== 'tunnel' &&
+      activeStyle !== 'subway' &&
+      (roadStyle === 'highway' ||
+        roadStyle === 'ring_road' ||
+        roadStyle === 'synth_neon' ||
+        primary.id === 'suburban') &&
       Math.abs(chunkIndex) % 2 === 0
     ) {
       const side = Math.abs(chunkIndex) % 4 === 0 ? -1 : 1;
@@ -797,12 +1023,14 @@ export class HighwayWorld {
       }
     }
 
-    // Biome props along curved roadsides
-    let propCount = 3;
-    if (zone === 'clearing') propCount = 1 + Math.floor(rng() * 2);
-    else if (zone === 'grove') propCount = 5 + Math.floor(rng() * 3);
-    else if (zone === 'settlement') propCount = 3 + Math.floor(rng() * 2);
-    else if (zone === 'ridge') propCount = 4 + Math.floor(rng() * 3);
+    // Biome props along curved roadsides (skip dense land props on open-water causeways)
+    let propCount = isCauseway ? 0 : 3;
+    if (!isCauseway) {
+      if (zone === 'clearing') propCount = 1 + Math.floor(rng() * 2);
+      else if (zone === 'grove') propCount = 5 + Math.floor(rng() * 3);
+      else if (zone === 'settlement') propCount = 3 + Math.floor(rng() * 2);
+      else if (zone === 'ridge') propCount = 4 + Math.floor(rng() * 3);
+    }
 
     for (let i = 0; i < propCount; i++) {
       const useNextBiome = blendFactor > 0 && rng() < blendFactor;

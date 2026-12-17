@@ -22,13 +22,14 @@ export function laneToSplitLateralMeters(lane: number, km: number): number {
   return THREE.MathUtils.lerp(laneToWorldX(lane), splitLat, split.splitGap);
 }
 
-interface CrashParticle {
+interface TrailParticle {
   mesh: THREE.Mesh;
   vx: number;
   vy: number;
   vz: number;
   life: number;
   maxLife: number;
+  baseScale: number;
 }
 
 export class PlayerCar {
@@ -64,8 +65,10 @@ export class PlayerCar {
   private elapsed = 0;
   private biomeHeadlightIntensity = 1.8;
 
-  private readonly particles: CrashParticle[] = [];
+  private readonly particles: TrailParticle[] = [];
   private readonly sparkGeo = new THREE.BoxGeometry(0.18, 0.18, 0.18);
+  private readonly puffGeo = new THREE.BoxGeometry(0.28, 0.24, 0.28);
+  private trailSpawnAccum = 0;
 
   constructor(initialVehicleId = 'sedan') {
     this.vehicleId = initialVehicleId;
@@ -207,13 +210,50 @@ export class PlayerCar {
         vz: (Math.random() - 0.5) * 8,
         life: 0,
         maxLife: isSmoke ? 0.65 : 0.45,
+        baseScale: 1,
+      });
+    }
+  }
+
+  private spawnSpeedTrail(surface: 'smoke' | 'dust' | 'spray', speedNorm: number): void {
+    const color =
+      surface === 'dust'
+        ? 0xd6b48c
+        : surface === 'spray'
+          ? 0xbae6fd
+          : speedNorm > 0.85
+            ? 0xe2e8f0
+            : 0x94a3b8;
+
+    for (const side of [-0.62, 0.62]) {
+      const mat = new THREE.MeshBasicMaterial({
+        color,
+        transparent: true,
+        opacity: 0.55,
+      });
+      const mesh = new THREE.Mesh(this.puffGeo, mat);
+      mesh.position.set(
+        side + (Math.random() - 0.5) * 0.18,
+        0.22 + Math.random() * 0.12,
+        2.15 + Math.random() * 0.25
+      );
+      this.fxGroup.add(mesh);
+      this.particles.push({
+        mesh,
+        vx: side * (0.4 + Math.random() * 0.6),
+        vy: 0.6 + Math.random() * 0.8,
+        vz: 4.5 + speedNorm * 6.5,
+        life: 0,
+        maxLife: 0.38 + speedNorm * 0.22,
+        baseScale: 0.55 + speedNorm * 0.65,
       });
     }
   }
 
   public update(
     dt: number,
-    input: { throttle: number; brake: number; steer: number }
+    input: { throttle: number; brake: number; steer: number },
+    trailSurface: 'smoke' | 'dust' | 'spray' = 'smoke'
   ): { hitWall: boolean } {
     this.elapsed += dt;
     if (this.crashCooldown > 0) {
@@ -229,13 +269,18 @@ export class PlayerCar {
         this.particles.splice(i, 1);
         continue;
       }
-      p.vy -= 14 * dt;
+      if (p.baseScale === 1) {
+        p.vy -= 14 * dt;
+      }
       p.mesh.position.x += p.vx * dt;
       p.mesh.position.y = Math.max(0.1, p.mesh.position.y + p.vy * dt);
       p.mesh.position.z += p.vz * dt;
       const t = 1 - p.life / p.maxLife;
-      p.mesh.scale.setScalar(t);
-      (p.mesh.material as THREE.MeshBasicMaterial).opacity = t;
+      const scale =
+        p.baseScale === 1 ? t : p.baseScale * (0.7 + (1 - t) * 1.1);
+      p.mesh.scale.setScalar(scale);
+      (p.mesh.material as THREE.MeshBasicMaterial).opacity =
+        (p.baseScale === 1 ? 1 : 0.55) * t;
     }
 
     const cruiseRate = 55 + (this.maxSpeedKmh - 135) * 0.35;
@@ -314,6 +359,19 @@ export class PlayerCar {
     const targetYaw = -this.lateralVelocity * 0.16 + this.crashSpin;
     const targetRoll = -this.lateralVelocity * 0.09;
     const speedNorm = this.speedKmh / Math.max(1, this.maxSpeedKmh);
+
+    // Emit speed dust / smoke / spray behind rear tires when cruising fast
+    if (this.speedKmh > 60) {
+      const spawnRate = 12 + speedNorm * 26;
+      this.trailSpawnAccum += dt * spawnRate;
+      while (this.trailSpawnAccum >= 1) {
+        this.trailSpawnAccum -= 1;
+        this.spawnSpeedTrail(trailSurface, speedNorm);
+      }
+    } else {
+      this.trailSpawnAccum = 0;
+    }
+
     const bobY =
       this.speedKmh > 1
         ? Math.sin(this.elapsed * (12 + speedNorm * 14)) * 0.018 * speedNorm

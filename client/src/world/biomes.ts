@@ -17,7 +17,13 @@ export type RoadStyle =
   | 'flyover'
   | 'hill_crest'
   | 'offroad'
-  | 'beach_road';
+  | 'beach_road'
+  | 'ring_road'
+  | 'subway'
+  | 'underbridge'
+  | 'tunnel'
+  | 'causeway'
+  | 'hairpin';
 
 export type TerrainProfile =
   | 'rolling'
@@ -66,7 +72,7 @@ export const BIOMES: BiomeDefinition[] = [
     id: 'snow',
     name: 'Snowy Mountain Pass',
     subtitle: 'Alpine peaks • Warm cabins',
-    preferredRoads: ['snowy_pass', 'hill_crest', 'flyover'],
+    preferredRoads: ['snowy_pass', 'tunnel', 'hill_crest', 'flyover'],
     terrainProfile: 'alpine',
     fogColor: 0x89b4e0,
     skyColor: 0x5c8fc4,
@@ -85,8 +91,8 @@ export const BIOMES: BiomeDefinition[] = [
   {
     id: 'forest',
     name: 'Pine Forest',
-    subtitle: 'Evergreen ridges • Campfires',
-    preferredRoads: ['offroad', 'scenic_two_lane', 'hill_crest'],
+    subtitle: 'Evergreen ridges • Hairpin switchbacks',
+    preferredRoads: ['hairpin', 'offroad', 'scenic_two_lane', 'underbridge'],
     terrainProfile: 'rolling',
     fogColor: 0xa89268,
     skyColor: 0x7a7459,
@@ -145,8 +151,8 @@ export const BIOMES: BiomeDefinition[] = [
   {
     id: 'beach',
     name: 'Pacific Beach Cliffs',
-    subtitle: 'Ocean surf • Winding cliffside curves',
-    preferredRoads: ['beach_road', 'coastal_boardwalk', 'flyover'],
+    subtitle: 'Ocean surf • Causeway & cliff curves',
+    preferredRoads: ['beach_road', 'causeway', 'coastal_boardwalk', 'hairpin'],
     terrainProfile: 'beach_cliff',
     fogColor: 0x7dd3fc,
     skyColor: 0x38bdf8,
@@ -166,8 +172,8 @@ export const BIOMES: BiomeDefinition[] = [
   {
     id: 'suburban',
     name: 'Suburban Coast',
-    subtitle: 'Pastel sunset • Quiet streets',
-    preferredRoads: ['highway', 'flyover', 'scenic_two_lane'],
+    subtitle: 'Ring roads • Underpasses & metro',
+    preferredRoads: ['ring_road', 'underbridge', 'subway', 'highway'],
     terrainProfile: 'rolling',
     fogColor: 0xd994b8,
     skyColor: 0xa66fa1,
@@ -186,8 +192,8 @@ export const BIOMES: BiomeDefinition[] = [
   {
     id: 'pirate',
     name: 'Pirate Cove / Docks',
-    subtitle: 'Turquoise bay • Palms & ships',
-    preferredRoads: ['coastal_boardwalk', 'scenic_two_lane', 'cobblestone'],
+    subtitle: 'Turquoise bay • Causeway & ships',
+    preferredRoads: ['causeway', 'coastal_boardwalk', 'beach_road'],
     terrainProfile: 'coastal',
     fogColor: 0x67b8d6,
     skyColor: 0x3895ba,
@@ -207,8 +213,8 @@ export const BIOMES: BiomeDefinition[] = [
   {
     id: 'medieval',
     name: 'Medieval Valley',
-    subtitle: 'Violet twilight • Castles & mills',
-    preferredRoads: ['cobblestone', 'scenic_two_lane', 'highway'],
+    subtitle: 'Violet twilight • Stone tunnels & keeps',
+    preferredRoads: ['cobblestone', 'tunnel', 'underbridge'],
     terrainProfile: 'alpine',
     fogColor: 0x7e68ad,
     skyColor: 0x584487,
@@ -227,8 +233,8 @@ export const BIOMES: BiomeDefinition[] = [
   {
     id: 'speedway',
     name: 'Midnight Circuit',
-    subtitle: 'Grandstands • Racing curbs',
-    preferredRoads: ['race_circuit', 'highway'],
+    subtitle: 'Grandstands • Ring road & circuit',
+    preferredRoads: ['race_circuit', 'ring_road', 'underbridge'],
     terrainProfile: 'circuit',
     fogColor: 0x64748b,
     skyColor: 0x334155,
@@ -267,8 +273,8 @@ export const BIOMES: BiomeDefinition[] = [
   {
     id: 'surreal',
     name: 'Surreal Lofi Drift',
-    subtitle: 'Neon synth • UFOs & floating blocks',
-    preferredRoads: ['synth_neon', 'highway'],
+    subtitle: 'Neon synth • Subway & sky flyover',
+    preferredRoads: ['synth_neon', 'subway', 'flyover'],
     terrainProfile: 'circuit',
     fogColor: 0x3d246c,
     skyColor: 0x231347,
@@ -324,6 +330,12 @@ export function getRoadStyleAtKm(km: number): RoadStyle {
     'hill_crest',
     'offroad',
     'beach_road',
+    'ring_road',
+    'subway',
+    'underbridge',
+    'tunnel',
+    'causeway',
+    'hairpin',
   ];
   return all[Math.floor(r * all.length) % all.length];
 }

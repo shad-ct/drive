@@ -10,7 +10,12 @@ import { type DirectoryPlayer, NetworkClient } from './network/NetworkClient';
 import { HudController } from './ui/HudController';
 import { HighwayWorld } from './world/HighwayWorld';
 import { WeatherAndLightingSystem } from './world/WeatherAndLighting';
-import { computeBlendedAtmosphere, findFirstKmForBiome, setWorldSeed } from './world/biomes';
+import {
+  computeBlendedAtmosphere,
+  findFirstKmForBiome,
+  getRoadStyleAtKm,
+  setWorldSeed,
+} from './world/biomes';
 
 const STORAGE_NAME_KEY = 'lofi_highway_name';
 const STORAGE_VEHICLE_KEY = 'lofi_highway_vehicle';
@@ -364,11 +369,25 @@ function bootstrap(): void {
     const steerRight =
       !typing && (keys.has('d') || keys.has('arrowright')) ? 1 : 0;
 
-    const { hitWall } = playerCar.update(dt, {
-      throttle,
-      brake,
-      steer: steerLeft + steerRight,
-    });
+    const currentRoad = getRoadStyleAtKm(playerCar.km);
+    const trailSurface: 'smoke' | 'dust' | 'spray' =
+      weatherSys.getActiveWeather() === 'rain' || currentRoad === 'causeway'
+        ? 'spray'
+        : currentRoad === 'offroad' ||
+            currentRoad === 'beach_road' ||
+            currentRoad === 'desert_canyon'
+          ? 'dust'
+          : 'smoke';
+
+    const { hitWall } = playerCar.update(
+      dt,
+      {
+        throttle,
+        brake,
+        steer: steerLeft + steerRight,
+      },
+      trailSurface
+    );
 
     if (hitWall) {
       engine.triggerShake(0.45);
@@ -376,7 +395,7 @@ function bootstrap(): void {
       hud.triggerCrashFlash();
     }
 
-    world.update(playerCar.km);
+    world.update(playerCar.km, now / 1000);
     computeBlendedAtmosphere(playerCar.km, blendedAtmo);
 
     // Update Time-of-Day lighting & Weather
