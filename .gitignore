@@ -1,0 +1,10 @@
+node_modules/
+client/dist/
+server/dist/
+.vercel/
+.env
+.env.*
+kenney-assets/
+raw-assets/
+*.log
+.DS_Store

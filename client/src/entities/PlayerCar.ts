@@ -1,0 +1,308 @@
+import * as THREE from 'three';
+import { getVehicleEntry } from '../assets/manifest';
+import { loadVehicleModel } from '../assets/loader';
+import { laneToWorldX } from '../world/HighwayWorld';
+
+export const MIN_SPEED_KMH = 0;
+export const DEFAULT_CRUISE_KMH = 72;
+
+interface CrashParticle {
+  mesh: THREE.Mesh;
+  vx: number;
+  vy: number;
+  vz: number;
+  life: number;
+  maxLife: number;
+}
+
+export class PlayerCar {
+  public readonly group = new THREE.Group();
+  private readonly bodyMount = new THREE.Group();
+  private readonly fxGroup = new THREE.Group();
+
+  private readonly headlightLeft: THREE.SpotLight;
+  private readonly headlightRight: THREE.SpotLight;
+  private readonly beamMeshL: THREE.Mesh;
+  private readonly beamMeshR: THREE.Mesh;
+  private readonly beamMat: THREE.MeshBasicMaterial;
+  private readonly frontLensL: THREE.Mesh;
+  private readonly frontLensR: THREE.Mesh;
+  private readonly frontLensMat: THREE.MeshBasicMaterial;
+  private readonly tailLeftMat: THREE.MeshBasicMaterial;
+  private readonly tailRightMat: THREE.MeshBasicMaterial;
+
+  public km = 0;
+  public lane = 0.25;
+  public speedKmh = DEFAULT_CRUISE_KMH;
+  public targetSpeedKmh = DEFAULT_CRUISE_KMH;
+  public maxSpeedKmh = 160;
+  public accelRate = 2.4;
+  public handling = 1.3;
+  public vehicleId = 'sedan';
+  public headlightsOn = true;
+
+  private lateralVelocity = 0;
+  private crashSpin = 0;
+  private crashCooldown = 0;
+  private loadSeq = 0;
+  private elapsed = 0;
+  private biomeHeadlightIntensity = 1.8;
+
+  private readonly particles: CrashParticle[] = [];
+  private readonly sparkGeo = new THREE.BoxGeometry(0.18, 0.18, 0.18);
+
+  constructor(initialVehicleId = 'sedan') {
+    this.vehicleId = initialVehicleId;
+    this.group.add(this.bodyMount);
+    this.group.add(this.fxGroup);
+
+    // Warm dual headlights pointing forward (-Z)
+    this.headlightLeft = this.createHeadlight(-0.62);
+    this.headlightRight = this.createHeadlight(0.62);
+    this.group.add(this.headlightLeft, this.headlightLeft.target);
+    this.group.add(this.headlightRight, this.headlightRight.target);
+
+    // Translucent ground headlight beams
+    this.beamMat = new THREE.MeshBasicMaterial({
+      color: 0xfef08a,
+      transparent: true,
+      opacity: 0.18,
+      depthWrite: false,
+    });
+    const beamGeo = new THREE.ConeGeometry(2.3, 11, 8, 1, true);
+    beamGeo.rotateX(Math.PI / 2);
+    this.beamMeshL = new THREE.Mesh(beamGeo, this.beamMat);
+    this.beamMeshL.position.set(-0.6, 0.16, -7.2);
+    this.beamMeshR = new THREE.Mesh(beamGeo, this.beamMat);
+    this.beamMeshR.position.set(0.6, 0.16, -7.2);
+    this.bodyMount.add(this.beamMeshL, this.beamMeshR);
+
+    // Front headlight lens glow meshes
+    this.frontLensMat = new THREE.MeshBasicMaterial({ color: 0xfef9c3 });
+    const lensGeo = new THREE.BoxGeometry(0.28, 0.14, 0.08);
+    this.frontLensL = new THREE.Mesh(lensGeo, this.frontLensMat);
+    this.frontLensL.position.set(-0.6, 0.56, -2.06);
+    this.frontLensR = new THREE.Mesh(lensGeo, this.frontLensMat);
+    this.frontLensR.position.set(0.6, 0.56, -2.06);
+    this.bodyMount.add(this.frontLensL, this.frontLensR);
+
+    // Crisp red taillights at rear (+Z)
+    this.tailLeftMat = new THREE.MeshBasicMaterial({ color: 0xef4444 });
+    this.tailRightMat = new THREE.MeshBasicMaterial({ color: 0xef4444 });
+    const tailGeo = new THREE.BoxGeometry(0.32, 0.14, 0.08);
+    const tailL = new THREE.Mesh(tailGeo, this.tailLeftMat);
+    tailL.position.set(-0.62, 0.56, 2.08);
+    const tailR = new THREE.Mesh(tailGeo, this.tailRightMat);
+    tailR.position.set(0.62, 0.56, 2.08);
+    this.bodyMount.add(tailL, tailR);
+
+    this.group.position.set(laneToWorldX(this.lane), 0, 0);
+    this.setVehicle(initialVehicleId);
+  }
+
+  private createHeadlight(xOffset: number): THREE.SpotLight {
+    const light = new THREE.SpotLight(0xfff3c4, 2.4, 52, Math.PI / 4.2, 0.52, 0.9);
+    light.position.set(xOffset, 0.72, -1.9);
+    light.target.position.set(xOffset * 1.35, 0, -18);
+    light.castShadow = false;
+    return light;
+  }
+
+  public setVehicle(vehicleId: string): void {
+    this.vehicleId = vehicleId;
+    const stats = getVehicleEntry(vehicleId);
+    this.maxSpeedKmh = stats.topSpeedKmh;
+    this.accelRate = stats.accelRate;
+    this.handling = stats.handling;
+    this.targetSpeedKmh = Math.min(this.targetSpeedKmh, this.maxSpeedKmh);
+
+    const seq = ++this.loadSeq;
+    void loadVehicleModel(vehicleId).then((model) => {
+      if (seq !== this.loadSeq) return;
+      const toRemove = this.bodyMount.children.filter(
+        (c) => c.userData.isVehicleMesh === true
+      );
+      for (const child of toRemove) {
+        this.bodyMount.remove(child);
+      }
+      model.userData.isVehicleMesh = true;
+      this.bodyMount.add(model);
+    });
+  }
+
+  public toggleHeadlights(): boolean {
+    this.headlightsOn = !this.headlightsOn;
+    this.applyHeadlightState();
+    return this.headlightsOn;
+  }
+
+  public setHeadlightIntensity(intensity: number): void {
+    this.biomeHeadlightIntensity = intensity;
+    this.applyHeadlightState();
+  }
+
+  private applyHeadlightState(): void {
+    const on = this.headlightsOn;
+    this.headlightLeft.intensity = on ? this.biomeHeadlightIntensity : 0;
+    this.headlightRight.intensity = on ? this.biomeHeadlightIntensity : 0;
+    this.beamMeshL.visible = on;
+    this.beamMeshR.visible = on;
+    this.beamMat.opacity = on
+      ? THREE.MathUtils.clamp(this.biomeHeadlightIntensity * 0.1, 0.08, 0.25)
+      : 0;
+    this.frontLensMat.color.setHex(on ? 0xfef9c3 : 0x334155);
+  }
+
+  public canCrash(): boolean {
+    return this.crashCooldown <= 0;
+  }
+
+  public triggerCrash(pushLaneDir: number, severity = 1.0): void {
+    if (this.crashCooldown > 0) return;
+    this.crashCooldown = 0.75;
+
+    // Arcade bounce & speed loss (cruise target drops slightly, recovers if user holds W)
+    const dir = pushLaneDir === 0 ? (Math.random() < 0.5 ? -1 : 1) : Math.sign(pushLaneDir);
+    this.lateralVelocity = dir * (1.8 + severity * 0.9);
+    this.speedKmh = Math.max(12, this.speedKmh * (0.45 - 0.1 * Math.min(1, severity)));
+    this.crashSpin = dir * (0.45 + severity * 0.25);
+
+    this.spawnCrashSparks(14);
+  }
+
+  private spawnCrashSparks(count: number): void {
+    for (let i = 0; i < count; i++) {
+      const isSmoke = i % 3 === 0;
+      const mat = new THREE.MeshBasicMaterial({
+        color: isSmoke ? 0x94a3b8 : i % 2 === 0 ? 0xfacc15 : 0xf97316,
+        transparent: true,
+        opacity: 1,
+      });
+      const mesh = new THREE.Mesh(this.sparkGeo, mat);
+      mesh.position.set(
+        (Math.random() - 0.5) * 1.4,
+        0.5 + Math.random() * 0.5,
+        (Math.random() - 0.5) * 1.8
+      );
+      this.fxGroup.add(mesh);
+      this.particles.push({
+        mesh,
+        vx: (Math.random() - 0.5) * 10,
+        vy: 3 + Math.random() * 5,
+        vz: (Math.random() - 0.5) * 8,
+        life: 0,
+        maxLife: isSmoke ? 0.65 : 0.45,
+      });
+    }
+  }
+
+  public update(
+    dt: number,
+    input: { throttle: number; brake: number; steer: number }
+  ): { hitWall: boolean } {
+    this.elapsed += dt;
+    if (this.crashCooldown > 0) {
+      this.crashCooldown = Math.max(0, this.crashCooldown - dt);
+    }
+
+    // Update crash spark particles
+    for (let i = this.particles.length - 1; i >= 0; i--) {
+      const p = this.particles[i];
+      p.life += dt;
+      if (p.life >= p.maxLife) {
+        this.fxGroup.remove(p.mesh);
+        (p.mesh.material as THREE.Material).dispose();
+        this.particles.splice(i, 1);
+        continue;
+      }
+      p.vy -= 14 * dt;
+      p.mesh.position.x += p.vx * dt;
+      p.mesh.position.y = Math.max(0.1, p.mesh.position.y + p.vy * dt);
+      p.mesh.position.z += p.vz * dt;
+      const t = 1 - p.life / p.maxLife;
+      p.mesh.scale.setScalar(t);
+      (p.mesh.material as THREE.MeshBasicMaterial).opacity = t;
+    }
+
+    // Cruise control target speed adjustment scaled to vehicle topSpeedKmh
+    const cruiseRate = 55 + (this.maxSpeedKmh - 135) * 0.35;
+    if (input.throttle > 0) {
+      this.targetSpeedKmh = Math.min(
+        this.maxSpeedKmh,
+        this.targetSpeedKmh + cruiseRate * dt * input.throttle
+      );
+    }
+    if (input.brake > 0) {
+      this.targetSpeedKmh = Math.max(
+        MIN_SPEED_KMH,
+        this.targetSpeedKmh - cruiseRate * 1.45 * dt * input.brake
+      );
+    }
+
+    const rate = this.speedKmh < this.targetSpeedKmh ? this.accelRate : 3.8;
+    this.speedKmh = THREE.MathUtils.lerp(
+      this.speedKmh,
+      this.targetSpeedKmh,
+      1 - Math.exp(-rate * dt)
+    );
+    if (this.speedKmh < 0.2 && this.targetSpeedKmh === 0) {
+      this.speedKmh = 0;
+    }
+
+    this.km += (this.speedKmh / 3600) * dt;
+
+    // Lateral steering scaled to vehicle handling
+    const speedFactor = THREE.MathUtils.clamp(this.speedKmh / 45, 0.25, 1.0);
+    const desiredLatVel = input.steer * this.handling * speedFactor;
+    if (this.crashCooldown < 0.45) {
+      this.lateralVelocity = THREE.MathUtils.lerp(
+        this.lateralVelocity,
+        desiredLatVel,
+        1 - Math.exp(-10 * dt)
+      );
+    }
+
+    this.lane += this.lateralVelocity * dt;
+    let hitWall = false;
+    if (Math.abs(this.lane) > 0.98) {
+      const side = Math.sign(this.lane);
+      this.lane = side * 0.96;
+      if (this.speedKmh > 40 && Math.abs(this.lateralVelocity) > 0.35 && this.canCrash()) {
+        this.triggerCrash(-side, 0.65);
+        hitWall = true;
+      } else {
+        this.lateralVelocity *= -0.35;
+      }
+    }
+
+    this.group.position.x = laneToWorldX(this.lane);
+
+    // Body yaw, roll & crash wobble
+    this.crashSpin *= Math.exp(-6 * dt);
+    const targetYaw = -this.lateralVelocity * 0.16 + this.crashSpin;
+    const targetRoll = -this.lateralVelocity * 0.09;
+    const speedNorm = this.speedKmh / Math.max(1, this.maxSpeedKmh);
+    const bobY =
+      this.speedKmh > 1
+        ? Math.sin(this.elapsed * (12 + speedNorm * 14)) * 0.018 * speedNorm
+        : 0;
+
+    this.bodyMount.rotation.y = THREE.MathUtils.lerp(
+      this.bodyMount.rotation.y,
+      targetYaw,
+      1 - Math.exp(-12 * dt)
+    );
+    this.bodyMount.rotation.z = THREE.MathUtils.lerp(
+      this.bodyMount.rotation.z,
+      targetRoll,
+      1 - Math.exp(-12 * dt)
+    );
+    this.bodyMount.position.y = bobY;
+
+    const braking = input.brake > 0 || this.targetSpeedKmh < this.speedKmh - 4;
+    this.tailLeftMat.color.setHex(braking ? 0xff6b6b : 0xb91c1c);
+    this.tailRightMat.color.setHex(braking ? 0xff6b6b : 0xb91c1c);
+
+    return { hitWall };
+  }
+}
