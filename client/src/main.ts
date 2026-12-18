@@ -269,6 +269,17 @@ function bootstrap(): void {
   });
   document.getElementById('touch-garage')?.addEventListener('click', () => hud.toggleGarage());
   document.getElementById('touch-zen')?.addEventListener('click', () => hud.toggleZenMode());
+  document.getElementById('touch-zen-exit')?.addEventListener('click', () => hud.setZenMode(false));
+  document.getElementById('touch-weather')?.addEventListener('click', () => weatherSys.cycleWeather());
+  document.getElementById('touch-time')?.addEventListener('click', () => weatherSys.cycleTimeOfDay());
+  document.getElementById('touch-lights')?.addEventListener('click', () => {
+    const on = playerCar.toggleHeadlights();
+    hud.setLightsState(on);
+  });
+  document.getElementById('touch-radio-play')?.addEventListener('click', () => audio.togglePlay());
+  document.getElementById('touch-radio-next')?.addEventListener('click', () => audio.nextTrack());
+  document.getElementById('touch-radio-mute')?.addEventListener('click', () => audio.toggleMute());
+  document.getElementById('touch-chat')?.addEventListener('click', () => hud.toggleMobileChat());
 
   window.addEventListener('keydown', (e) => {
     if (hud.isTypingInInput() || hud.isNameModalOpen()) return;

@@ -122,7 +122,11 @@ export class SceneEngine {
   }
 
   private getViewHalfHeight(width: number, height: number): number {
-    return width / height < 0.8 ? 13.2 : this.orthoHalfHeight;
+    return width / height < 0.8 ? 15.2 : this.orthoHalfHeight;
+  }
+
+  private isMobileViewport(): boolean {
+    return window.innerWidth / Math.max(1, window.innerHeight) < 0.8;
   }
 
   public handleResize = (): void => {
@@ -194,9 +198,18 @@ export class SceneEngine {
     const desiredLookX = followX;
 
     const alpha = 1 - Math.exp(-6.5 * dt);
-    this.camera.position.x = THREE.MathUtils.lerp(this.camera.position.x, desiredPosX, alpha);
-    this.camera.position.y = this.cameraOffset.y;
-    this.camera.position.z = this.cameraOffset.z;
+    const mobile = this.isMobileViewport();
+    const cameraXOffset = mobile ? 3.5 : this.cameraOffset.x;
+    const cameraY = mobile ? 20.5 : this.cameraOffset.y;
+    const cameraZ = mobile ? 10.5 : this.cameraOffset.z;
+    const mobileDesiredPosX = followX + cameraXOffset;
+    this.camera.position.x = THREE.MathUtils.lerp(
+      this.camera.position.x,
+      mobile ? mobileDesiredPosX : desiredPosX,
+      alpha
+    );
+    this.camera.position.y = cameraY;
+    this.camera.position.z = cameraZ;
 
     if (this.shakeIntensity > 0.005) {
       this.camera.position.x += (Math.random() - 0.5) * this.shakeIntensity;

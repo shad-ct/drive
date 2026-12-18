@@ -58,6 +58,35 @@ body,
   touch-action: none;
 }
 
+.mobile-radio {
+  display: none;
+  position: fixed;
+  top: 12px;
+  left: 12px;
+  z-index: 25;
+  align-items: center;
+  gap: 5px;
+  padding: 6px 7px;
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  border-radius: 10px;
+  background: rgba(15, 23, 42, 0.78);
+  box-shadow: 0 5px 18px rgba(0, 0, 0, 0.3);
+  pointer-events: auto;
+}
+
+.mobile-radio-label,
+.mobile-radio button {
+  color: #e2e8f0;
+  font: 700 9px var(--font-mono);
+}
+
+.mobile-radio button {
+  padding: 5px 6px;
+  border: 1px solid rgba(255, 255, 255, 0.25);
+  border-radius: 5px;
+  background: rgba(30, 41, 59, 0.9);
+}
+
 .touch-pad {
   position: relative;
   width: 148px;
@@ -73,6 +102,13 @@ body,
   box-shadow: 0 5px 18px rgba(0, 0, 0, 0.35), inset 0 0 0 1px rgba(56, 189, 248, 0.08);
   -webkit-tap-highlight-color: transparent;
   font: 800 20px var(--font-mono);
+}
+
+.touch-zen-exit {
+  display: none !important;
+  width: 48px;
+  height: 32px;
+  font-size: 9px;
 }
 
 .touch-btn {
@@ -97,6 +133,56 @@ body,
   display: flex;
   gap: 8px;
   pointer-events: auto;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  max-width: 190px;
+}
+
+.touch-controls.zen-only {
+  justify-content: flex-end;
+  background: transparent;
+}
+
+.touch-controls.zen-only .touch-pad {
+  order: 1;
+}
+
+.touch-controls.zen-only .touch-actions {
+  display: flex;
+  position: absolute;
+  left: 0;
+  right: auto;
+  bottom: 0;
+}
+
+.touch-controls.zen-only .touch-actions > * {
+  display: none;
+}
+
+.touch-controls.zen-only .touch-actions .touch-zen-exit {
+  display: block !important;
+}
+
+body.zen-active #hud,
+body.zen-active #bubble-layer,
+body.zen-active #mobile-radio,
+body.zen-active #zen-toast,
+body.zen-active #crash-flash {
+  display: none !important;
+}
+
+body.zen-active .bottom-right,
+body.zen-active .top-left,
+body.zen-active .top-right,
+body.zen-active .bottom-left,
+body.zen-active .controls-hint,
+body.zen-active .panel {
+  display: none !important;
+}
+
+body.zen-active .touch-controls {
+  background: transparent !important;
+  box-shadow: none !important;
 }
 
 .touch-action {
@@ -109,11 +195,25 @@ body,
 
 @media (max-width: 760px), (pointer: coarse) {
   .touch-controls { display: flex; }
+  .touch-pad { order: 2; }
+  .touch-actions { order: 1; justify-content: flex-start; }
+  .mobile-radio { display: flex; }
   /* Mobile gets a clean driving view; desktop-only status/action chrome is hidden. */
-  .top-left, .top-right, .bottom-left, .controls-hint { display: none; }
-  .bottom-right { bottom: 176px; right: 14px; }
+  .top-left, .top-right, .bottom-left, .controls-hint { display: none !important; }
+  #hud.mobile-chat-open .bottom-left { display: flex !important; bottom: 174px; left: 12px; width: calc(100vw - 24px); max-width: none; }
+  .bottom-right { top: 12px !important; right: 12px !important; bottom: auto !important; }
+  .bottom-right .speed-panel { min-width: 142px; padding: 6px 8px; }
+  .bottom-right .speed-value { font-size: 27px; }
+  .bottom-right .speed-unit { font-size: 9px; }
+  .bottom-right .speed-meta { font-size: 8px; }
+  .bottom-right .speed-bar-track { margin-top: 3px; }
   .panel { padding: 8px 10px; }
   #garage-drawer, #teleport-drawer, #leaderboard-drawer { max-width: calc(100vw - 28px); }
+}
+
+@media (max-width: 420px), (pointer: coarse) {
+  .touch-action { width: 55px; height: 38px; font-size: 9px; }
+  .touch-actions { gap: 5px; max-width: 180px; }
 }
 
 .crash-flash {

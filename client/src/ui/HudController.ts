@@ -45,6 +45,8 @@ export class HudController {
   private readonly hudRootEl = document.getElementById('hud')!;
   private readonly bubbleLayerEl = document.getElementById('bubble-layer')!;
   private readonly zenToastEl = document.getElementById('zen-toast')!;
+  private readonly touchControlsEl = document.getElementById('touch-controls')!;
+  private readonly mobileRadioEl = document.getElementById('mobile-radio')!;
   private readonly btnZen = document.getElementById('btn-zen')!;
 
   private readonly nameModalEl = document.getElementById('name-modal')!;
@@ -281,7 +283,11 @@ export class HudController {
       }
     }
     this.hudRootEl.classList.toggle('zen-hidden', enabled);
+    this.hudRootEl.classList.remove('mobile-chat-open');
     this.bubbleLayerEl.classList.toggle('zen-hidden', enabled);
+    this.touchControlsEl.classList.toggle('zen-only', enabled);
+    this.mobileRadioEl.classList.toggle('zen-hidden', enabled);
+    document.body.classList.toggle('zen-active', enabled);
 
     if (manageFullscreen) {
       if (enabled && !document.fullscreenElement) {
@@ -296,17 +302,23 @@ export class HudController {
       this.zenToastTimer = null;
     }
     if (enabled) {
-      this.zenToastEl.classList.add('visible');
-      this.zenToastTimer = window.setTimeout(() => {
-        this.zenToastEl.classList.remove('visible');
-      }, 2000);
+      this.zenToastEl.classList.remove('visible');
+      this.zenToastEl.classList.add('zen-hidden');
     } else {
+      this.zenToastEl.classList.remove('zen-hidden');
       this.zenToastEl.classList.remove('visible');
     }
   }
 
   public focusChat(): void {
+    this.hudRootEl.classList.add('mobile-chat-open');
     this.chatInput.focus();
+  }
+
+  public toggleMobileChat(): void {
+    const open = this.hudRootEl.classList.toggle('mobile-chat-open');
+    if (open) this.chatInput.focus();
+    else this.chatInput.blur();
   }
 
   public toggleGarage(): void {
