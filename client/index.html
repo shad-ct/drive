@@ -12,6 +12,20 @@
       <div id="crash-flash" class="crash-flash">IMPACT!</div>
       <div id="zen-toast" class="zen-toast">PURE RIDE • Press F to show HUD</div>
 
+      <!-- Touch controls: deliberately outside #hud so they remain available in Zen mode. -->
+      <div class="touch-controls" id="touch-controls" aria-label="Touch driving controls">
+        <div class="touch-pad">
+          <button class="touch-btn touch-up" data-control="arrowup" aria-label="Accelerate">▲</button>
+          <button class="touch-btn touch-left" data-control="arrowleft" aria-label="Steer left">◀</button>
+          <button class="touch-btn touch-down" data-control="arrowdown" aria-label="Reverse / brake">▼</button>
+          <button class="touch-btn touch-right" data-control="arrowright" aria-label="Steer right">▶</button>
+        </div>
+        <div class="touch-actions">
+          <button class="touch-action" id="touch-garage" aria-label="Change vehicle">CAR</button>
+          <button class="touch-action" id="touch-zen" aria-label="Toggle Zen mode">ZEN</button>
+        </div>
+      </div>
+
       <!-- First-Launch Driver Name Modal -->
       <div class="name-modal hidden" id="name-modal">
         <div class="name-modal-card">

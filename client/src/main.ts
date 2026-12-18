@@ -245,6 +245,31 @@ function bootstrap(): void {
   const keys = new Set<string>();
   let audioAutoStarted = false;
 
+  // Touch buttons share the exact same input state as keyboard controls.
+  document.querySelectorAll<HTMLElement>('[data-control]').forEach((button) => {
+    const control = button.dataset.control!;
+    const press = (event: Event) => {
+      event.preventDefault();
+      keys.add(control);
+      button.classList.add('pressed');
+      if (!audioAutoStarted && !audio.isPlaying() && !audio.isMuted()) {
+        audioAutoStarted = true;
+        void audio.play();
+      }
+    };
+    const release = (event: Event) => {
+      event.preventDefault();
+      keys.delete(control);
+      button.classList.remove('pressed');
+    };
+    button.addEventListener('pointerdown', press, { passive: false });
+    button.addEventListener('pointerup', release, { passive: false });
+    button.addEventListener('pointercancel', release, { passive: false });
+    button.addEventListener('pointerleave', release, { passive: false });
+  });
+  document.getElementById('touch-garage')?.addEventListener('click', () => hud.toggleGarage());
+  document.getElementById('touch-zen')?.addEventListener('click', () => hud.toggleZenMode());
+
   window.addEventListener('keydown', (e) => {
     if (hud.isTypingInInput() || hud.isNameModalOpen()) return;
 

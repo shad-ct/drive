@@ -47,6 +47,80 @@ body,
   overflow: hidden;
 }
 
+.touch-controls {
+  display: none;
+  position: fixed;
+  inset: auto 14px 16px 14px;
+  z-index: 25;
+  pointer-events: none;
+  justify-content: space-between;
+  align-items: end;
+  touch-action: none;
+}
+
+.touch-pad {
+  position: relative;
+  width: 148px;
+  height: 148px;
+  pointer-events: auto;
+}
+
+.touch-btn,
+.touch-action {
+  border: 1px solid rgba(255, 255, 255, 0.3);
+  color: #f8fafc;
+  background: rgba(15, 23, 42, 0.78);
+  box-shadow: 0 5px 18px rgba(0, 0, 0, 0.35), inset 0 0 0 1px rgba(56, 189, 248, 0.08);
+  -webkit-tap-highlight-color: transparent;
+  font: 800 20px var(--font-mono);
+}
+
+.touch-btn {
+  position: absolute;
+  width: 54px;
+  height: 54px;
+  border-radius: 15px;
+}
+
+.touch-btn.pressed,
+.touch-action:active {
+  background: rgba(14, 165, 233, 0.72);
+  transform: scale(0.94);
+}
+
+.touch-up { top: 0; left: 47px; }
+.touch-left { top: 47px; left: 0; }
+.touch-down { top: 94px; left: 47px; }
+.touch-right { top: 47px; right: 0; }
+
+.touch-actions {
+  display: flex;
+  gap: 8px;
+  pointer-events: auto;
+}
+
+.touch-action {
+  width: 62px;
+  height: 44px;
+  border-radius: 12px;
+  font-size: 11px;
+  letter-spacing: 0.08em;
+}
+
+@media (max-width: 760px), (pointer: coarse) {
+  .touch-controls { display: flex; }
+  .bottom-left { bottom: 176px; left: 14px; width: min(330px, calc(100vw - 28px)); max-width: none; }
+  .bottom-right { bottom: 176px; right: 14px; }
+  .top-left { top: 10px; left: 10px; max-width: 230px; }
+  .top-left .music-panel { display: none; }
+  .top-right { top: 10px; right: 10px; }
+  .status-panel .stats-row, .status-panel .action-row:first-of-type { display: none; }
+  .controls-hint { display: none; }
+  .panel { padding: 8px 10px; }
+  .chat-feed { max-height: 52px; }
+  .chat-input-wrap { opacity: 0.82; }
+}
+
 .crash-flash {
   position: fixed;
   top: 22%;
