@@ -199,9 +199,9 @@ export class SceneEngine {
 
     const alpha = 1 - Math.exp(-6.5 * dt);
     const mobile = this.isMobileViewport();
-    const cameraXOffset = mobile ? 3.5 : this.cameraOffset.x;
-    const cameraY = mobile ? 20.5 : this.cameraOffset.y;
-    const cameraZ = mobile ? 10.5 : this.cameraOffset.z;
+    const cameraXOffset = mobile ? 9.0 : this.cameraOffset.x;
+    const cameraY = mobile ? 17.5 : this.cameraOffset.y;
+    const cameraZ = mobile ? 15.5 : this.cameraOffset.z;
     const mobileDesiredPosX = followX + cameraXOffset;
     this.camera.position.x = THREE.MathUtils.lerp(
       this.camera.position.x,
