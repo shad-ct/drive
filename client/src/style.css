@@ -109,16 +109,11 @@ body,
 
 @media (max-width: 760px), (pointer: coarse) {
   .touch-controls { display: flex; }
-  .bottom-left { bottom: 176px; left: 14px; width: min(330px, calc(100vw - 28px)); max-width: none; }
+  /* Mobile gets a clean driving view; desktop-only status/action chrome is hidden. */
+  .top-left, .top-right, .bottom-left, .controls-hint { display: none; }
   .bottom-right { bottom: 176px; right: 14px; }
-  .top-left { top: 10px; left: 10px; max-width: 230px; }
-  .top-left .music-panel { display: none; }
-  .top-right { top: 10px; right: 10px; }
-  .status-panel .stats-row, .status-panel .action-row:first-of-type { display: none; }
-  .controls-hint { display: none; }
   .panel { padding: 8px 10px; }
-  .chat-feed { max-height: 52px; }
-  .chat-input-wrap { opacity: 0.82; }
+  #garage-drawer, #teleport-drawer, #leaderboard-drawer { max-width: calc(100vw - 28px); }
 }
 
 .crash-flash {

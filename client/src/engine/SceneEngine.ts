@@ -53,12 +53,13 @@ export class SceneEngine {
     const w = Math.max(1, window.innerWidth);
     const h = Math.max(1, window.innerHeight);
     const aspect = w / h;
+    const viewHalfHeight = this.getViewHalfHeight(w, h);
 
     this.camera = new THREE.OrthographicCamera(
-      -this.orthoHalfHeight * aspect,
-      this.orthoHalfHeight * aspect,
-      this.orthoHalfHeight,
-      -this.orthoHalfHeight,
+      -viewHalfHeight * aspect,
+      viewHalfHeight * aspect,
+      viewHalfHeight,
+      -viewHalfHeight,
       0.5,
       220
     );
@@ -120,15 +121,20 @@ export class SceneEngine {
     return Math.max(1, Math.min(2, Math.round(height / 540)));
   }
 
+  private getViewHalfHeight(width: number, height: number): number {
+    return width / height < 0.8 ? 13.2 : this.orthoHalfHeight;
+  }
+
   public handleResize = (): void => {
     const w = Math.max(1, window.innerWidth);
     const h = Math.max(1, window.innerHeight);
     const aspect = w / h;
+    const viewHalfHeight = this.getViewHalfHeight(w, h);
 
-    this.camera.left = -this.orthoHalfHeight * aspect;
-    this.camera.right = this.orthoHalfHeight * aspect;
-    this.camera.top = this.orthoHalfHeight;
-    this.camera.bottom = -this.orthoHalfHeight;
+    this.camera.left = -viewHalfHeight * aspect;
+    this.camera.right = viewHalfHeight * aspect;
+    this.camera.top = viewHalfHeight;
+    this.camera.bottom = -viewHalfHeight;
     this.camera.updateProjectionMatrix();
 
     this.renderer.setSize(w, h);
@@ -183,9 +189,9 @@ export class SceneEngine {
   }
 
   public updateCameraFollow(playerWorldX: number, dt: number): void {
-    const followX = playerWorldX * 0.42;
+    const followX = playerWorldX * 0.88;
     const desiredPosX = followX + this.cameraOffset.x;
-    const desiredLookX = followX * 0.72;
+    const desiredLookX = followX;
 
     const alpha = 1 - Math.exp(-6.5 * dt);
     this.camera.position.x = THREE.MathUtils.lerp(this.camera.position.x, desiredPosX, alpha);
